@@ -44,6 +44,7 @@ the request. Use `scoped(req, where)` for every farm query and `withFarm(req, da
 | `BREVO_API_KEY`, `MAIL_FROM_EMAIL`, `MAIL_FROM_NAME` | Email codes (sign-up verification) |
 | `SIGNUP_OPEN` | `true` lets farmers register. Anything else keeps sign-up closed |
 | `TRIAL_DAYS` | Trial length for new farms (default 14) |
+| `INVITE_HOURS` | How long a staff invite link works (default 48) |
 | `FRONTEND_URL` | Allowed browser origin(s), comma separated. Also used for invite links |
 
 `schema=farmflow` keeps these tables in their own Postgres schema, so they never mix with any other
@@ -59,6 +60,21 @@ tables in the same Neon database.
 The code expires in 10 minutes, works once, is stored hashed, and locks after 5 wrong guesses.
 A sign-up can never choose its role or farm. Staff do not use this; they join by invite link.
 Sign-up stays closed until `SIGNUP_OPEN=true`.
+
+## Staff invites (WhatsApp)
+
+The owner creates a single-use link and sends it to a worker. The API returns the link, the message
+and a `whatsappUrl` (`wa.me`, optionally with the worker's number) that opens WhatsApp with the message ready.
+
+| Who | Route |
+|---|---|
+| Owner | `POST /api/invites` (create), `GET /api/invites`, `DELETE /api/invites/:id` (revoke) |
+| Owner | `GET /api/staff`, `PATCH /api/staff/:id` `{ active }` (switch a worker off or on) |
+| Worker | `GET /api/join/:token` (check the link), `POST /api/join/:token` `{ name, login, password }` |
+
+The link is 256 random bits, shown once, and only its hash is stored. It works once, expires after
+`INVITE_HOURS`, can be revoked, and can only create a `STAFF` account in the owner's farm. The worker may
+sign in with a username instead of an email. The frontend needs a `/join/:token` page.
 
 ## Local setup
 
@@ -84,4 +100,4 @@ npm run dev
 
 Done: schema and migration, farm and platform login, tenant helper, admin bootstrap, farm routes
 (cows, milk, sales, expenses, suppliers, payments, settings), email-code sign-up, tests.
-Next: WhatsApp staff invites, per-farm Till callback, platform admin dashboard API.
+WhatsApp staff invites are done. Next: per-farm Till callback, platform admin dashboard API.

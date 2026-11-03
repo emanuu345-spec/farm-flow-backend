@@ -7,7 +7,7 @@
 //     point at a cow of the SAME farm (P2003), and a cow with milk entries cannot
 //     be deleted (P2003).
 
-const MODELS = ['farm', 'user', 'platformAdmin', 'cow', 'milkEntry', 'sale', 'expense', 'supplier', 'mpesaPayment', 'activity', 'subscription', 'emailVerification', 'auditLog'];
+const MODELS = ['farm', 'user', 'platformAdmin', 'cow', 'milkEntry', 'sale', 'expense', 'supplier', 'mpesaPayment', 'activity', 'subscription', 'emailVerification', 'auditLog', 'staffInvite'];
 
 // Prisma update values: a plain value, or { increment: n }.
 const applyUpdate = (row, data) => {
@@ -37,6 +37,7 @@ function makeDb(seed = {}) {
 
   function withIncludes(name, row) {
     const copy = { ...row };
+    if (name === 'staffInvite') copy.farm = tables.farm.find((f) => f.id === row.farmId);
     if (name === 'user') copy.farm = tables.farm.find((f) => f.id === row.farmId);
     if (name === 'milkEntry') {
       const cow = tables.cow.find((c) => c.id === row.cowId);
@@ -52,6 +53,7 @@ function makeDb(seed = {}) {
     farm: { location: '', status: 'ACTIVE', milkTarget: 0, standardRate: 60, kccRate: 45 },
     user: { active: true, emailVerifiedAt: null },
     emailVerification: { attempts: 0, consumedAt: null },
+    staffInvite: { label: null, usedAt: null, usedById: null, revokedAt: null },
     supplier: { notes: null },
   };
 

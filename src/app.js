@@ -11,6 +11,7 @@ const supplierRoutes = require('./routes/suppliers');
 const paymentRoutes = require('./routes/payments');
 const farmRoutes = require('./routes/farm');
 const { signupRoutes } = require('./routes/signup');
+const { ownerRoutes: inviteOwnerRoutes, publicRoutes: joinRoutes } = require('./routes/invites');
 const { sendMail } = require('./lib/mail');
 
 // Builds the Express app. The database client is passed in so tests can use a
@@ -40,6 +41,8 @@ function createApp({ prisma, ...options }) {
 
   app.use('/api', signupRoutes({ prisma, mailer: options.mailer || sendMail, signupLimit: options.signupLimit, verifyLimit: options.verifyLimit, resendCooldownMs: options.resendCooldownMs }));
 
+  app.use('/api', joinRoutes({ prisma, joinLimit: options.joinLimit }));
+
   // Farm routes. Each is mounted behind farmAuth, so req.farmId is always set.
   const deps = { prisma, requireOwner };
   const farm = farmRoutes(deps);
@@ -49,6 +52,9 @@ function createApp({ prisma, ...options }) {
   app.use('/api/expenses', farmAuth, expenseRoutes(deps));
   app.use('/api/suppliers', farmAuth, supplierRoutes(deps));
   app.use('/api/payments', farmAuth, paymentRoutes(deps));
+  const invites = inviteOwnerRoutes(deps);
+  app.use('/api/invites', farmAuth, requireOwner, invites.invites);
+  app.use('/api/staff', farmAuth, requireOwner, invites.staff);
   app.use('/api/settings', farmAuth, farm.settings);
   app.use('/api/farm', farmAuth, farm.farm);
   app.use('/api/activity', farmAuth, farm.activity);
