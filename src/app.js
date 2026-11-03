@@ -3,12 +3,19 @@ const cors = require('cors');
 const helmet = require('helmet');
 const { makeAuth } = require('./middleware/authenticate');
 const { authRoutes } = require('./routes/auth');
+const cowRoutes = require('./routes/cows');
+const milkRoutes = require('./routes/milk');
+const saleRoutes = require('./routes/sales');
+const expenseRoutes = require('./routes/expenses');
+const supplierRoutes = require('./routes/suppliers');
+const paymentRoutes = require('./routes/payments');
+const farmRoutes = require('./routes/farm');
 
 // Builds the Express app. The database client is passed in so tests can use a
 // fake one; index.js passes the real one.
 function createApp({ prisma, ...options }) {
   const app = express();
-  const { farmAuth, adminAuth } = makeAuth({ prisma });
+  const { farmAuth, requireOwner, adminAuth } = makeAuth({ prisma });
 
   app.disable('x-powered-by');
   // Render sits one proxy in front of the app; trust it so req.ip is the caller's.
@@ -29,10 +36,26 @@ function createApp({ prisma, ...options }) {
   // never share a router with farm routes.
   app.use('/api', authRoutes({ prisma, farmAuth, adminAuth, loginLimit: options.loginLimit }));
 
+  // Farm routes. Each is mounted behind farmAuth, so req.farmId is always set.
+  const deps = { prisma, requireOwner };
+  const farm = farmRoutes(deps);
+  app.use('/api/cows', farmAuth, cowRoutes(deps));
+  app.use('/api/milk', farmAuth, milkRoutes(deps));
+  app.use('/api/sales', farmAuth, saleRoutes(deps));
+  app.use('/api/expenses', farmAuth, expenseRoutes(deps));
+  app.use('/api/suppliers', farmAuth, supplierRoutes(deps));
+  app.use('/api/payments', farmAuth, paymentRoutes(deps));
+  app.use('/api/settings', farmAuth, farm.settings);
+  app.use('/api/farm', farmAuth, farm.farm);
+  app.use('/api/activity', farmAuth, farm.activity);
+
   app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found' }));
 
   // eslint-disable-next-line no-unused-vars
   app.use((err, _req, res, _next) => {
+    if (err && err.name === 'ZodError') return res.status(400).json({ error: 'Some fields are missing or invalid', issues: err.issues });
+    if (err && err.code === 'P2002') return res.status(409).json({ error: 'That already exists in your farm' });
+    if (err && err.code === 'P2003') return res.status(409).json({ error: 'That is still used by other records' });
     const status = err && typeof err.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500;
     if (status === 500) console.error(err);
     res.status(status).json({ error: status === 500 ? 'Something went wrong' : 'The request could not be read' });
