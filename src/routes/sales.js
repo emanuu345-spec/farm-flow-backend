@@ -26,7 +26,7 @@ module.exports = function saleRoutes({ prisma, requireOwner }) {
     const input = Body.parse(req.body);
     const amount = Math.round(input.litres * input.rate);
     const created = await prisma.sale.create({
-      data: withFarm(req, { ...input, date: dbDate(input.date), category: up(input.category), status: up(input.status), amount, paymentRef: input.paymentRef || null }),
+      data: withFarm(req, { ...input, date: dbDate(input.date), category: up(input.category), status: up(input.status), amount, paymentRef: input.paymentRef ? input.paymentRef.toUpperCase() : null }),
     });
     await logActivity(prisma, req, { type: 'milk', title: `${input.customer} allocation recorded`, detail: `${input.litres} L · KES ${amount.toLocaleString('en-KE')}` });
     res.status(201).json(out.sale(created));

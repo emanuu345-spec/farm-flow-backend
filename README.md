@@ -45,6 +45,7 @@ the request. Use `scoped(req, where)` for every farm query and `withFarm(req, da
 | `SIGNUP_OPEN` | `true` lets farmers register. Anything else keeps sign-up closed |
 | `TRIAL_DAYS` | Trial length for new farms (default 14) |
 | `INVITE_HOURS` | How long a staff invite link works (default 48) |
+| `API_PUBLIC_URL` | This API's public address (the Render URL), used to print the Daraja callback URL |
 | `FRONTEND_URL` | Allowed browser origin(s), comma separated. Also used for invite links |
 
 `schema=farmflow` keeps these tables in their own Postgres schema, so they never mix with any other
@@ -76,6 +77,22 @@ The link is 256 random bits, shown once, and only its hash is stored. It works o
 `INVITE_HOURS`, can be revoked, and can only create a `STAFF` account in the owner's farm. The worker may
 sign in with a username instead of an email. The frontend needs a `/join/:token` page.
 
+## M-Pesa Till (per farm)
+
+Every farm has its own Till and its own secret callback URL. A payment is booked to the farm that owns the URL.
+
+1. The owner calls `POST /api/till-settings` (optionally `{ "shortcode": "174379" }`). It returns the Daraja
+   `confirmationUrl` and `validationUrl` **once**. Only a hash of the secret is stored. Calling it again rotates the
+   URL and the old one stops working at once. `PATCH /api/till-settings` switches the Till off or on.
+2. The owner registers those URLs in their own Daraja app (each farm uses its own Till and Daraja credentials).
+3. Safaricom calls `POST /api/till/confirmation/<secret>`. The payment is saved as "review", with litres
+   estimated from the farm's standard rate. If a recorded sale has the same M-Pesa code and the same amount, it is
+   marked "matched" instead and takes that sale's litres.
+
+Safaricom retries are acknowledged but never duplicated (one row per farm and transaction code). If the farm saved
+a Till number, a payment for a different Till is rejected. Wrong-token guesses are rate limited. The secret is hex,
+because Daraja rejects URLs containing words like "mpesa" or "sql". There is no manual or simulated payment entry.
+
 ## Local setup
 
 ```bash
@@ -100,4 +117,4 @@ npm run dev
 
 Done: schema and migration, farm and platform login, tenant helper, admin bootstrap, farm routes
 (cows, milk, sales, expenses, suppliers, payments, settings), email-code sign-up, tests.
-WhatsApp staff invites are done. Next: per-farm Till callback, platform admin dashboard API.
+WhatsApp staff invites are done. The per-farm Till callback is done. Next:, platform admin dashboard API.

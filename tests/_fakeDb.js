@@ -7,7 +7,7 @@
 //     point at a cow of the SAME farm (P2003), and a cow with milk entries cannot
 //     be deleted (P2003).
 
-const MODELS = ['farm', 'user', 'platformAdmin', 'cow', 'milkEntry', 'sale', 'expense', 'supplier', 'mpesaPayment', 'activity', 'subscription', 'emailVerification', 'auditLog', 'staffInvite'];
+const MODELS = ['farm', 'user', 'platformAdmin', 'cow', 'milkEntry', 'sale', 'expense', 'supplier', 'mpesaPayment', 'activity', 'subscription', 'emailVerification', 'auditLog', 'staffInvite', 'tillConfig'];
 
 // Prisma update values: a plain value, or { increment: n }.
 const applyUpdate = (row, data) => {
@@ -53,11 +53,15 @@ function makeDb(seed = {}) {
     farm: { location: '', status: 'ACTIVE', milkTarget: 0, standardRate: 60, kccRate: 45 },
     user: { active: true, emailVerifiedAt: null },
     emailVerification: { attempts: 0, consumedAt: null },
+    tillConfig: { shortcode: null, active: true },
+    mpesaPayment: { litres: 0, status: 'REVIEW' },
     staffInvite: { label: null, usedAt: null, usedById: null, revokedAt: null },
     supplier: { notes: null },
   };
 
   function checkRules(name, data) {
+    if (name === 'tillConfig' && tables.tillConfig.some((t) => t.farmId === data.farmId || t.callbackToken === data.callbackToken || (data.shortcode && t.shortcode === data.shortcode))) throw Object.assign(new Error('unique'), { code: 'P2002' });
+    if (name === 'mpesaPayment' && tables.mpesaPayment.some((p) => p.farmId === data.farmId && p.transactionId === data.transactionId)) throw Object.assign(new Error('unique'), { code: 'P2002' });
     if (name === 'user' && tables.user.some((u) => u.login === data.login)) throw Object.assign(new Error('unique'), { code: 'P2002' });
     if (name === 'cow' && tables.cow.some((c) => c.farmId === data.farmId && c.tag === data.tag)) throw Object.assign(new Error('unique'), { code: 'P2002' });
     if (name === 'milkEntry' && !tables.cow.some((c) => c.id === data.cowId && c.farmId === data.farmId)) throw Object.assign(new Error('fk'), { code: 'P2003' });
@@ -103,6 +107,7 @@ function makeDb(seed = {}) {
       },
       updateMany: async ({ where, data }) => {
         const rows = tables[name].filter((r) => matches(r, where));
+        if (name === 'tillConfig' && data.shortcode && tables.tillConfig.some((t) => t.shortcode === data.shortcode && !rows.includes(t))) throw Object.assign(new Error('unique'), { code: 'P2002' });
         rows.forEach((r) => applyUpdate(r, data));
         return { count: rows.length };
       },
