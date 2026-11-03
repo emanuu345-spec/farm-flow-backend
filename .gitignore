@@ -1,0 +1,21 @@
+# Dependencies
+node_modules/
+
+# Env (secrets) - never commit. Copy .env.example to .env locally.
+.env
+.env.*
+!.env.example
+
+# Logs
+*.log
+npm-debug.log*
+
+# Build / cache
+dist/
+coverage/
+
+# Editor / OS
+.DS_Store
+.vscode/
+.idea/
+Thumbs.db
