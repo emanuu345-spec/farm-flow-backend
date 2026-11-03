@@ -1,0 +1,66 @@
+// A DEMO API with sample data in memory. It never touches your real database.
+//
+//   npm run demo        (listens on http://localhost:3001)
+//
+// Use it to try the frontend (npm run dev:web in the frontend repo) or to show a client.
+// Sign in as:  owner@demo.test / Demo@Pass1   (farm owner)
+//              wanjiku / Demo@Pass1           (staff)
+//              founder@demo.test / Demo@Pass1 (platform admin: POST /api/platform/auth/login)
+// Emailed sign-up codes are printed here instead of being sent.
+// On start it also prints a fresh staff invite link and a farm-owner invite link.
+process.env.JWT_SECRET = process.env.JWT_SECRET || 'demo-secret-demo-secret-demo-secret-1234';
+process.env.FRONTEND_URL = process.env.FRONTEND_URL || 'http://localhost:5173';
+process.env.SIGNUP_OPEN = process.env.SIGNUP_OPEN || 'true';
+process.env.API_PUBLIC_URL = process.env.API_PUBLIC_URL || 'http://localhost:3001';
+
+const bcrypt = require('bcryptjs');
+const { createApp } = require('../src/app');
+const { makeDb } = require('../tests/_fakeDb');
+const { localDate, dayStart } = require('../src/lib/dates');
+
+const PASSWORD = 'Demo@Pass1';
+const hash = bcrypt.hashSync(PASSWORD, 8);
+const day = dayStart(localDate());
+const at = (n) => new Date(Date.now() - n * 60_000);
+
+const db = makeDb({
+  platformAdmin: [{ id: 'admin1', email: 'founder@demo.test', name: 'Founder', password: hash }],
+  farm: [{ id: 'demo', name: 'Kahawa Ridge Dairy', location: 'Kiambu', status: 'ACTIVE', milkTarget: 120, standardRate: 60, kccRate: 45, createdAt: at(60 * 24 * 30) }],
+  user: [
+    { id: 'u1', farmId: 'demo', role: 'OWNER', name: 'Joseph Mwangi', login: 'owner@demo.test', email: 'owner@demo.test', active: true, password: hash, createdAt: at(60 * 24 * 30) },
+    { id: 'u2', farmId: 'demo', role: 'STAFF', name: 'Wanjiku Kamau', login: 'wanjiku', email: null, active: true, password: hash, createdAt: at(60 * 24 * 10) },
+  ],
+  subscription: [{ id: 'sub1', farmId: 'demo', plan: 'TRIAL', status: 'TRIALING', trialEndsAt: new Date(Date.now() + 9 * 86_400_000), currentPeriodEnd: null }],
+  cow: [
+    { id: 'c1', farmId: 'demo', tag: 'KRD-001', name: 'Wanjiru', type: 'MILKING', status: 'ACTIVE', dailyAverage: 18.5, lastCalving: null, notes: null, createdAt: at(5000) },
+    { id: 'c2', farmId: 'demo', tag: 'KRD-002', name: 'Njeri', type: 'MILKING', status: 'ACTIVE', dailyAverage: 21, lastCalving: null, notes: null, createdAt: at(4900) },
+    { id: 'c3', farmId: 'demo', tag: 'KRD-003', name: 'Atieno', type: 'HEIFER', status: 'PREGNANT', dailyAverage: 0, lastCalving: null, notes: null, createdAt: at(4800) },
+  ],
+  milkEntry: [
+    { id: 'm1', farmId: 'demo', cowId: 'c1', date: day, shift: 'MORNING', litres: 9.5, notes: null, createdAt: at(300) },
+    { id: 'm2', farmId: 'demo', cowId: 'c2', date: day, shift: 'MORNING', litres: 11, notes: null, createdAt: at(290) },
+  ],
+  sale: [{ id: 's1', farmId: 'demo', date: day, customer: 'Githunguri KCC', category: 'KCC', litres: 20, rate: 45, amount: 900, status: 'PAID', paymentRef: null, createdAt: at(200) }],
+  expense: [{ id: 'e1', farmId: 'demo', date: day, category: 'FEED', supplier: 'Githunguri Feeds', description: 'Dairy meal · 4 bags', amount: 6400, paymentStatus: 'PAID', createdAt: at(100) }],
+  supplier: [{ id: 'sp1', farmId: 'demo', name: 'Dr. Akinyi', role: 'Veterinary', phone: '0712 345 678', status: 'ACTIVE', notes: null, createdAt: at(900) }],
+  mpesaPayment: [{ id: 'p1', farmId: 'demo', transactionId: 'QJK4M9P2', amount: 900, phone: '2547XXXXXX01', customer: 'Githunguri KCC', litres: 15, status: 'REVIEW', receivedAt: at(120), createdAt: at(120) }],
+  activity: [{ id: 'a1', farmId: 'demo', type: 'MILK', title: 'Morning milking logged', detail: '9.5 L from Wanjiru', createdAt: at(300) }],
+});
+
+const app = createApp({ prisma: db, mailer: async (m) => console.log(`\n[DEMO EMAIL] to ${m.to}\n  subject: ${m.subject}\n`) });
+const port = Number(process.env.PORT || 3001);
+
+app.listen(port, async () => {
+  console.log(`Farm Flow DEMO API on http://localhost:${port}  (sample data, in memory)`);
+  const base = `http://localhost:${port}`;
+  const post = (path, body, token) => fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) }).then((r) => r.json());
+  try {
+    const owner = await post('/api/auth/login', { login: 'owner@demo.test', password: PASSWORD });
+    const staffInvite = await post('/api/invites', { label: 'Mary' }, owner.token);
+    const admin = await post('/api/platform/auth/login', { login: 'founder@demo.test', password: PASSWORD });
+    const ownerInvite = await post('/api/platform/owner-invites', { farmName: 'Green Acres Dairy', label: 'Peter' }, admin.token);
+    console.log(`\nStaff invite link:  ${staffInvite.link}\nOwner invite link:  ${ownerInvite.link}\n`);
+  } catch (err) {
+    console.error('Could not create demo invites:', err.message);
+  }
+});

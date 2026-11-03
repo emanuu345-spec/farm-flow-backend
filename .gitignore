@@ -19,3 +19,6 @@ coverage/
 .vscode/
 .idea/
 Thumbs.db
+
+# Local tool config
+.claude/
