@@ -2,10 +2,11 @@ const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
 const { makeAuth } = require('./middleware/authenticate');
+const { authRoutes } = require('./routes/auth');
 
 // Builds the Express app. The database client is passed in so tests can use a
 // fake one; index.js passes the real one.
-function createApp({ prisma }) {
+function createApp({ prisma, ...options }) {
   const app = express();
   const { farmAuth, adminAuth } = makeAuth({ prisma });
 
@@ -23,11 +24,10 @@ function createApp({ prisma }) {
 
   app.get('/api/healthz', (_req, res) => res.json({ status: 'ok' }));
 
-  // Farm side: everything behind farmAuth belongs to the caller's own farm.
-  app.get('/api/me', farmAuth, (req, res) => res.json(req.user));
-
-  // Platform side: only the platform administrator. Never mounts farm routes.
-  app.get('/api/platform/me', adminAuth, (req, res) => res.json(req.admin));
+  // Sign-in, plus /api/me (farm user) and /api/platform/me (platform admin).
+  // Farm routes go behind farmAuth; platform routes behind adminAuth and
+  // never share a router with farm routes.
+  app.use('/api', authRoutes({ prisma, farmAuth, adminAuth, loginLimit: options.loginLimit }));
 
   app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found' }));
 
