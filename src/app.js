@@ -11,6 +11,7 @@ const supplierRoutes = require('./routes/suppliers');
 const paymentRoutes = require('./routes/payments');
 const farmRoutes = require('./routes/farm');
 const importRoutes = require('./routes/imports');
+const { publicRoutes: resetPublicRoutes, ownerRoutes: resetOwnerRoutes } = require('./routes/passwordReset');
 const exportRoutes = require('./routes/exports');
 const { signupRoutes } = require('./routes/signup');
 const { ownerRoutes: inviteOwnerRoutes, publicRoutes: joinRoutes } = require('./routes/invites');
@@ -54,6 +55,7 @@ function createApp({ prisma, ...options }) {
   // Safaricom's callback is public: the secret in its URL is the only credential.
   app.use('/api/till', tillPublicRoutes({ prisma, callbackLimit: options.callbackLimit, probeLimit: options.probeLimit }));
 
+  app.use('/api', resetPublicRoutes({ prisma, mailer: options.mailer || sendMail, forgotLimit: options.forgotLimit, verifyLimit: options.resetVerifyLimit, resendCooldownMs: options.resendCooldownMs }));
   app.use('/api/owner-join', ownerJoinRoutes({ prisma, joinLimit: options.joinLimit }));
 
   // Platform administration: platform admin only, and a separate set of routes from every farm route.
@@ -73,6 +75,7 @@ function createApp({ prisma, ...options }) {
   const invites = inviteOwnerRoutes(deps);
   app.use('/api/invites', farmAuth, requireOwner, invites.invites);
   app.use('/api/staff', farmAuth, requireOwner, invites.staff);
+  app.use('/api/staff', farmAuth, requireOwner, resetOwnerRoutes({ prisma }));
   app.use('/api/imports', farmAuth, requireOwner, express.json({ limit: '5mb' }), importRoutes(deps));
   app.use('/api/exports', farmAuth, requireOwner, exportRoutes(deps));
   app.use('/api/support-access', farmAuth, requireOwner, supportOwnerRoutes({ prisma }));

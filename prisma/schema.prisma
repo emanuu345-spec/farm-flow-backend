@@ -129,25 +129,45 @@ model Subscription {
 // ───────────────────────── People ─────────────────────────
 
 model User {
-  id              String    @id @default(cuid())
-  farmId          String
-  farm            Farm      @relation(fields: [farmId], references: [id], onDelete: Restrict)
-  role            FarmRole
-  name            String
+  id                String    @id @default(cuid())
+  farmId            String
+  farm              Farm      @relation(fields: [farmId], references: [id], onDelete: Restrict)
+  role              FarmRole
+  name              String
   // What they type to sign in: an email for owners, an email or a username for staff.
-  login           String    @unique
-  email           String?
-  emailVerifiedAt DateTime?
-  password        String
-  active          Boolean   @default(true)
-  createdAt       DateTime  @default(now())
+  login             String    @unique
+  email             String?
+  emailVerifiedAt   DateTime?
+  password          String
+  active            Boolean   @default(true)
+  // Sessions issued before this moment stop working (set when the password is reset).
+  passwordChangedAt DateTime?
+  createdAt         DateTime  @default(now())
 
-  invitesCreated StaffInvite[] @relation("InviteCreator")
-  inviteUsed     StaffInvite?  @relation("InviteUsedBy")
+  passwordResets PasswordReset[]
+  invitesCreated StaffInvite[]   @relation("InviteCreator")
+  inviteUsed     StaffInvite?    @relation("InviteUsedBy")
   // Also added by hand in the first migration: only ONE owner per farm
   // (CREATE UNIQUE INDEX ... ON "User"("farmId") WHERE role = 'OWNER').
 
   @@index([farmId])
+}
+
+// A password reset in progress. Either an emailed 6-digit code (EMAIL_CODE) or a single-use
+// link the farm owner sends a worker who has no email (OWNER_LINK). Only a hash is stored.
+model PasswordReset {
+  id         String      @id @default(cuid())
+  userId     String
+  user       User        @relation(fields: [userId], references: [id], onDelete: Restrict)
+  method     ResetMethod
+  secretHash String
+  attempts   Int         @default(0)
+  expiresAt  DateTime
+  usedAt     DateTime?
+  createdAt  DateTime    @default(now())
+
+  @@index([userId, createdAt])
+  @@index([secretHash])
 }
 
 // A farmer who has typed their details and is waiting to confirm the emailed
@@ -326,6 +346,11 @@ enum FarmStatus {
   ACTIVE
   SUSPENDED
   DEACTIVATED
+}
+
+enum ResetMethod {
+  EMAIL_CODE
+  OWNER_LINK
 }
 
 enum FarmRole {

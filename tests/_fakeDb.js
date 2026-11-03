@@ -7,7 +7,7 @@
 //     point at a cow of the SAME farm (P2003), and a cow with milk entries cannot
 //     be deleted (P2003).
 
-const MODELS = ['farm', 'user', 'platformAdmin', 'cow', 'milkEntry', 'sale', 'expense', 'supplier', 'mpesaPayment', 'activity', 'subscription', 'emailVerification', 'auditLog', 'staffInvite', 'tillConfig', 'ownerInvite', 'supportAccessGrant'];
+const MODELS = ['farm', 'user', 'platformAdmin', 'cow', 'milkEntry', 'sale', 'expense', 'supplier', 'mpesaPayment', 'activity', 'subscription', 'emailVerification', 'auditLog', 'staffInvite', 'tillConfig', 'ownerInvite', 'supportAccessGrant', 'passwordReset'];
 
 // Prisma update values: a plain value, or { increment: n }.
 const applyUpdate = (row, data) => {
@@ -59,6 +59,7 @@ function makeDb(seed = {}) {
     user: { active: true, emailVerifiedAt: null },
     emailVerification: { attempts: 0, consumedAt: null },
     tillConfig: { shortcode: null, active: true },
+    passwordReset: { attempts: 0, usedAt: null },
     ownerInvite: { label: null, usedAt: null, usedFarmId: null, revokedAt: null },
     supportAccessGrant: { approvedAt: null, approvedById: null, revokedAt: null },
     mpesaPayment: { litres: 0, status: 'REVIEW' },

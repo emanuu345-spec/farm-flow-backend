@@ -38,4 +38,16 @@ function verificationEmail({ name, code, minutes }) {
   };
 }
 
-module.exports = { sendMail, isMailConfigured, verificationEmail };
+function resetEmail({ name, code, minutes }) {
+  return {
+    subject: `Your Farm Flow password reset code: ${code}`,
+    html: `<div style="font-family:Arial,sans-serif;max-width:480px;margin:auto;padding:24px;color:#1f2d27">
+  <h2 style="margin:0 0 12px">Reset your Farm Flow password</h2>
+  <p>Hi ${escapeHtml(name)}, enter this code to choose a new password:</p>
+  <p style="font-size:34px;letter-spacing:8px;font-weight:bold;background:#f3f1ea;padding:16px;text-align:center;border-radius:12px">${code}</p>
+  <p>It works once and expires in ${minutes} minutes. If you did not ask to reset your password, ignore this email. Your password has not changed.</p>
+</div>`,
+  };
+}
+
+module.exports = { sendMail, isMailConfigured, verificationEmail, resetEmail };

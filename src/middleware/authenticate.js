@@ -39,6 +39,10 @@ function makeAuth({ prisma }) {
     // takes effect immediately.
     const user = await prisma.user.findUnique({ where: { id: decoded.sub }, include: { farm: true } });
     if (!user || !user.active) return res.status(401).json({ error: 'Your session has ended. Sign in again.' });
+    // A password reset ends every session that was signed in before it.
+    if (user.passwordChangedAt && decoded.iat < Math.floor(new Date(user.passwordChangedAt).getTime() / 1000)) {
+      return res.status(401).json({ error: 'Your password was changed. Sign in again.' });
+    }
     if (user.farm.status !== 'ACTIVE') return res.status(403).json({ error: 'This farm account is not active. Contact Farm Flow support.' });
 
     req.user = { id: user.id, name: user.name, role: user.role, farmId: user.farmId };

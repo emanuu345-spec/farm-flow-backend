@@ -118,6 +118,25 @@ refuse it. A farm owner can never reach these routes.
 A farmer you invite opens `/start/<token>` (a frontend page) and calls `GET/POST /api/owner-join/:token` with
 `{ name, email, password }`. That creates their farm, owner account and trial in one transaction.
 
+## Spreadsheet import and export (owner only)
+
+- `POST /api/imports/excel` `{ filename, rows }`: the browser reads the file and sends its rows. The sheet type is
+  detected from its columns: milk book (`litres` + `cowId`/`cow`/`tag`), sales (`customer` + `litres`), costs
+  (`amount` + `supplier`/`category`), herd (`tag` + `name`). Dates may be ISO, day-first (`13/10/2026`) or Excel
+  serial numbers. Bad rows are skipped and listed with their Excel row number; rows already stored are skipped, so
+  importing a file twice does not double the records. Everything lands in the owner's own farm. Up to 5,000 rows.
+- `GET /api/exports/:kind?from=&to=` for `milk`, `sales`, `expenses`, `herd`, `payments`: rows with the same column
+  names the importer reads, so an exported file can be corrected and imported again.
+
+## Password reset
+
+- **Email code:** `POST /api/auth/forgot/start` `{ email }` then `POST /api/auth/forgot/verify` `{ email, code, password }`.
+  The first call answers the same whether or not the account exists. The code lasts 15 minutes, works once, is stored
+  hashed and locks after 5 wrong guesses.
+- **Worker with no email:** the owner calls `POST /api/staff/:id/reset-link` and sends the link (WhatsApp URL included).
+  The worker opens `/reset/<token>` and uses `GET/POST /api/reset/:token`. The link works once and expires in 24 hours.
+- A reset signs the person in and ends every session that existed before it. Platform admin: `node scripts/create-admin.js --reset`.
+
 ## Local setup
 
 ```bash
@@ -142,5 +161,5 @@ npm run dev
 
 Done: schema and migration, farm and platform login, tenant helper, admin bootstrap, farm routes
 (cows, milk, sales, expenses, suppliers, payments, settings), email-code sign-up, tests.
-WhatsApp staff invites, the per-farm Till callback and the platform admin API are done.
-Next: spreadsheet import, deploy to Render, switch the frontend to this API.
+WhatsApp staff invites, the per-farm Till callback, the platform admin API, spreadsheet import/export and password
+reset are done. Next: frontend screens for owners (staff, invites, Till) and for the platform admin; real Daraja test.
