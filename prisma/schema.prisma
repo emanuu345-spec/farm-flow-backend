@@ -10,9 +10,9 @@ generator client {
 }
 
 datasource db {
-  provider = "postgresql"
+  provider  = "postgresql"
   url       = env("DATABASE_URL") // pooled (-pooler host): used by the running app
-  directUrl = env("DIRECT_URL")   // direct host: used by prisma migrate
+  directUrl = env("DIRECT_URL") // direct host: used by prisma migrate
 }
 
 // ───────────────────────── Platform level (you, the founder) ─────────────────────────
@@ -27,6 +27,7 @@ model PlatformAdmin {
   createdAt DateTime @default(now())
 
   supportGrants SupportAccessGrant[]
+  ownerInvites  OwnerInvite[]
 }
 
 // Who did what on the platform. Written whenever an admin changes a farm or
@@ -45,22 +46,44 @@ model AuditLog {
   @@index([actorType, actorId])
 }
 
-// Temporary, read-only permission for support. The farm owner must approve it,
-// it expires, and the owner can cancel it.
+// Temporary, read-only access to ONE farm's records for support.
+// 1) the platform admin requests it (with a reason); 2) the farm OWNER approves it;
+// 3) it expires on its own, and the owner can cancel it at any time. Every read is audited.
+// Until approved, expiresAt is the deadline to approve; once approved it is the end of access.
 model SupportAccessGrant {
-  id           String        @id @default(cuid())
-  farmId       String
-  farm         Farm          @relation(fields: [farmId], references: [id], onDelete: Restrict)
-  adminId      String
-  admin        PlatformAdmin @relation(fields: [adminId], references: [id], onDelete: Restrict)
-  approvedById String
-  reason       String
-  expiresAt    DateTime
-  revokedAt    DateTime?
-  createdAt    DateTime      @default(now())
+  id              String        @id @default(cuid())
+  farmId          String
+  farm            Farm          @relation(fields: [farmId], references: [id], onDelete: Restrict)
+  adminId         String
+  admin           PlatformAdmin @relation(fields: [adminId], references: [id], onDelete: Restrict)
+  reason          String
+  durationMinutes Int
+  approvedById    String?
+  approvedAt      DateTime?
+  expiresAt       DateTime
+  revokedAt       DateTime?
+  createdAt       DateTime      @default(now())
 
   @@index([farmId])
   @@index([adminId])
+}
+
+// You onboard a farmer: the link lets THEM create their farm and owner account.
+// Nothing exists until they accept. Single use, expires, only the hash is stored.
+model OwnerInvite {
+  id               String        @id @default(cuid())
+  farmName         String
+  label            String?
+  tokenHash        String        @unique
+  createdByAdminId String
+  createdByAdmin   PlatformAdmin @relation(fields: [createdByAdminId], references: [id], onDelete: Restrict)
+  expiresAt        DateTime
+  usedAt           DateTime?
+  usedFarmId       String?       @unique
+  revokedAt        DateTime?
+  createdAt        DateTime      @default(now())
+
+  @@index([createdAt])
 }
 
 // ───────────────────────── The farm (the tenant) ─────────────────────────

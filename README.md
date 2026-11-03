@@ -46,6 +46,7 @@ the request. Use `scoped(req, where)` for every farm query and `withFarm(req, da
 | `TRIAL_DAYS` | Trial length for new farms (default 14) |
 | `INVITE_HOURS` | How long a staff invite link works (default 48) |
 | `API_PUBLIC_URL` | This API's public address (the Render URL), used to print the Daraja callback URL |
+| `OWNER_INVITE_DAYS` | How long a farmer onboarding link works (default 7) |
 | `FRONTEND_URL` | Allowed browser origin(s), comma separated. Also used for invite links |
 
 `schema=farmflow` keeps these tables in their own Postgres schema, so they never mix with any other
@@ -93,6 +94,30 @@ Safaricom retries are acknowledged but never duplicated (one row per farm and tr
 a Till number, a payment for a different Till is rejected. Wrong-token guesses are rate limited. The secret is hex,
 because Daraja rejects URLs containing words like "mpesa" or "sql". There is no manual or simulated payment entry.
 
+## Platform administration (you, the founder)
+
+Sign in at `POST /api/platform/auth/login`. Everything under `/api/platform` needs that token, and farm routes
+refuse it. A farm owner can never reach these routes.
+
+| Route | What it does |
+|---|---|
+| `GET /overview` | Farm totals (active / suspended / new), owners, staff, subscriptions by status and plan, trials ending soon, usage counts |
+| `GET /farms`, `GET /farms/:id` | Farm accounts with owner, staff count, subscription and usage **counts** (never records) |
+| `PATCH /farms/:id/status` | `ACTIVE`, `SUSPENDED` or `DEACTIVATED`. Takes effect immediately. Audited |
+| `PATCH /farms/:id/subscription` | Plan, status and dates. Separate from account status. Audited |
+| `GET /owners`, `PATCH /users/:id` | See owners; switch one account on or off. Audited |
+| `POST /owner-invites` | Onboard a farmer while sign-up is closed: a single-use link with a WhatsApp share URL |
+| `GET /audit`, `GET /config`, `GET /health` | Audit trail, platform settings (on/off only), health |
+
+**You cannot read a farm's records by default.** Support access works like this:
+1. You request it: `POST /api/platform/farms/:id/support-requests` with a reason and minutes (15 to 240).
+2. The farm owner sees it at `GET /api/support-access` and approves (`POST /:id/approve`) or denies/cancels (`DELETE /:id`).
+3. While approved and unexpired you can read that one farm with `GET /api/platform/farms/:id/records/:kind`
+   (cows, milk, sales, expenses, suppliers, payments). It is read-only, and every read is written to the audit log.
+
+A farmer you invite opens `/start/<token>` (a frontend page) and calls `GET/POST /api/owner-join/:token` with
+`{ name, email, password }`. That creates their farm, owner account and trial in one transaction.
+
 ## Local setup
 
 ```bash
@@ -117,4 +142,5 @@ npm run dev
 
 Done: schema and migration, farm and platform login, tenant helper, admin bootstrap, farm routes
 (cows, milk, sales, expenses, suppliers, payments, settings), email-code sign-up, tests.
-WhatsApp staff invites are done. The per-farm Till callback is done. Next:, platform admin dashboard API.
+WhatsApp staff invites, the per-farm Till callback and the platform admin API are done.
+Next: spreadsheet import, deploy to Render, switch the frontend to this API.

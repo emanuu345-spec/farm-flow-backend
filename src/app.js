@@ -13,6 +13,9 @@ const farmRoutes = require('./routes/farm');
 const { signupRoutes } = require('./routes/signup');
 const { ownerRoutes: inviteOwnerRoutes, publicRoutes: joinRoutes } = require('./routes/invites');
 const { ownerRoutes: tillOwnerRoutes, publicRoutes: tillPublicRoutes } = require('./routes/till');
+const platformRoutes = require('./routes/platform');
+const { adminRoutes: ownerInviteAdminRoutes, publicRoutes: ownerJoinRoutes } = require('./routes/ownerInvites');
+const { adminRoutes: supportAdminRoutes, ownerRoutes: supportOwnerRoutes } = require('./routes/support');
 const { sendMail } = require('./lib/mail');
 
 // Builds the Express app. The database client is passed in so tests can use a
@@ -46,6 +49,13 @@ function createApp({ prisma, ...options }) {
   // Safaricom's callback is public: the secret in its URL is the only credential.
   app.use('/api/till', tillPublicRoutes({ prisma, callbackLimit: options.callbackLimit, probeLimit: options.probeLimit }));
 
+  app.use('/api/owner-join', ownerJoinRoutes({ prisma, joinLimit: options.joinLimit }));
+
+  // Platform administration: platform admin only, and a separate set of routes from every farm route.
+  app.use('/api/platform/owner-invites', adminAuth, ownerInviteAdminRoutes({ prisma }));
+  app.use('/api/platform', adminAuth, platformRoutes({ prisma }));
+  app.use('/api/platform', adminAuth, supportAdminRoutes({ prisma }));
+
   // Farm routes. Each is mounted behind farmAuth, so req.farmId is always set.
   const deps = { prisma, requireOwner };
   const farm = farmRoutes(deps);
@@ -58,6 +68,7 @@ function createApp({ prisma, ...options }) {
   const invites = inviteOwnerRoutes(deps);
   app.use('/api/invites', farmAuth, requireOwner, invites.invites);
   app.use('/api/staff', farmAuth, requireOwner, invites.staff);
+  app.use('/api/support-access', farmAuth, requireOwner, supportOwnerRoutes({ prisma }));
   app.use('/api/till-settings', farmAuth, requireOwner, tillOwnerRoutes(deps));
   app.use('/api/settings', farmAuth, farm.settings);
   app.use('/api/farm', farmAuth, farm.farm);

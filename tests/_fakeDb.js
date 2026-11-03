@@ -7,7 +7,7 @@
 //     point at a cow of the SAME farm (P2003), and a cow with milk entries cannot
 //     be deleted (P2003).
 
-const MODELS = ['farm', 'user', 'platformAdmin', 'cow', 'milkEntry', 'sale', 'expense', 'supplier', 'mpesaPayment', 'activity', 'subscription', 'emailVerification', 'auditLog', 'staffInvite', 'tillConfig'];
+const MODELS = ['farm', 'user', 'platformAdmin', 'cow', 'milkEntry', 'sale', 'expense', 'supplier', 'mpesaPayment', 'activity', 'subscription', 'emailVerification', 'auditLog', 'staffInvite', 'tillConfig', 'ownerInvite', 'supportAccessGrant'];
 
 // Prisma update values: a plain value, or { increment: n }.
 const applyUpdate = (row, data) => {
@@ -23,6 +23,7 @@ function matches(row, where = {}) {
     if (cond === undefined) return true;
     if (cond instanceof Date || cond === null || typeof cond !== 'object') return sameValue(row[key], cond);
     if ('in' in cond && !cond.in.includes(row[key])) return false;
+    if ('contains' in cond && !String(row[key] ?? '').toLowerCase().includes(String(cond.contains).toLowerCase())) return false;
     if ('not' in cond && sameValue(row[key], cond.not)) return false;
     if ('gte' in cond && !(row[key] >= cond.gte)) return false;
     if ('lte' in cond && !(row[key] <= cond.lte)) return false;
@@ -38,6 +39,10 @@ function makeDb(seed = {}) {
   function withIncludes(name, row) {
     const copy = { ...row };
     if (name === 'staffInvite') copy.farm = tables.farm.find((f) => f.id === row.farmId);
+    if (name === 'farm') {
+      copy.subscription = tables.subscription.find((s) => s.farmId === row.id) || null;
+      copy.users = tables.user.filter((u) => u.farmId === row.id);
+    }
     if (name === 'user') copy.farm = tables.farm.find((f) => f.id === row.farmId);
     if (name === 'milkEntry') {
       const cow = tables.cow.find((c) => c.id === row.cowId);
@@ -54,6 +59,8 @@ function makeDb(seed = {}) {
     user: { active: true, emailVerifiedAt: null },
     emailVerification: { attempts: 0, consumedAt: null },
     tillConfig: { shortcode: null, active: true },
+    ownerInvite: { label: null, usedAt: null, usedFarmId: null, revokedAt: null },
+    supportAccessGrant: { approvedAt: null, approvedById: null, revokedAt: null },
     mpesaPayment: { litres: 0, status: 'REVIEW' },
     staffInvite: { label: null, usedAt: null, usedById: null, revokedAt: null },
     supplier: { notes: null },
@@ -70,12 +77,13 @@ function makeDb(seed = {}) {
   const db = {};
   for (const name of MODELS) {
     db[name] = {
-      findMany: async ({ where, orderBy, include, take } = {}) => {
+      findMany: async ({ where, orderBy, include, take, skip } = {}) => {
         let rows = tables[name].filter((r) => matches(r, where));
         if (orderBy) {
           const [key, dir] = Object.entries(orderBy)[0];
           rows = [...rows].sort((a, b) => (a[key] > b[key] ? 1 : a[key] < b[key] ? -1 : 0) * (dir === 'desc' ? -1 : 1));
         }
+        if (skip) rows = rows.slice(skip);
         if (take) rows = rows.slice(0, take);
         return rows.map((r) => (include ? withIncludes(name, r) : { ...r }));
       },
