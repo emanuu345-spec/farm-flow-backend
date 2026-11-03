@@ -42,10 +42,23 @@ the request. Use `scoped(req, where)` for every farm query and `withFarm(req, da
 | `JWT_SECRET` | 32+ random characters. Changing it signs everyone out |
 | `PLATFORM_ADMIN_EMAIL`, `PLATFORM_ADMIN_PASSWORD` | Only read by `scripts/create-admin.js` (password 12+ chars) |
 | `BREVO_API_KEY`, `MAIL_FROM_EMAIL`, `MAIL_FROM_NAME` | Email codes (sign-up verification) |
+| `SIGNUP_OPEN` | `true` lets farmers register. Anything else keeps sign-up closed |
+| `TRIAL_DAYS` | Trial length for new farms (default 14) |
 | `FRONTEND_URL` | Allowed browser origin(s), comma separated. Also used for invite links |
 
 `schema=farmflow` keeps these tables in their own Postgres schema, so they never mix with any other
 tables in the same Neon database.
+
+## Sign-up (email code)
+
+1. `POST /api/auth/signup/start` with `{ name, farmName, email, password }` emails a 6-digit code (Brevo).
+   Nothing is created yet. Temporary email domains are refused. A new code retires the old one (60 s cooldown).
+2. `POST /api/auth/signup/verify` with `{ email, code }` creates the farm, its OWNER and a trial
+   subscription in one transaction, and returns a login token.
+
+The code expires in 10 minutes, works once, is stored hashed, and locks after 5 wrong guesses.
+A sign-up can never choose its role or farm. Staff do not use this; they join by invite link.
+Sign-up stays closed until `SIGNUP_OPEN=true`.
 
 ## Local setup
 
@@ -69,6 +82,6 @@ npm run dev
 
 ## Status
 
-Done: schema and first migration, farm and platform login, tenant helper, admin bootstrap, tests.
-Next: farm routes (cows, milk, sales, expenses, suppliers, payments), email-code sign-up (Brevo),
-WhatsApp staff invites, per-farm Till callback, platform admin dashboard API.
+Done: schema and migration, farm and platform login, tenant helper, admin bootstrap, farm routes
+(cows, milk, sales, expenses, suppliers, payments, settings), email-code sign-up, tests.
+Next: WhatsApp staff invites, per-farm Till callback, platform admin dashboard API.

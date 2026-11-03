@@ -7,7 +7,14 @@
 //     point at a cow of the SAME farm (P2003), and a cow with milk entries cannot
 //     be deleted (P2003).
 
-const MODELS = ['farm', 'user', 'platformAdmin', 'cow', 'milkEntry', 'sale', 'expense', 'supplier', 'mpesaPayment', 'activity'];
+const MODELS = ['farm', 'user', 'platformAdmin', 'cow', 'milkEntry', 'sale', 'expense', 'supplier', 'mpesaPayment', 'activity', 'subscription', 'emailVerification', 'auditLog'];
+
+// Prisma update values: a plain value, or { increment: n }.
+const applyUpdate = (row, data) => {
+  for (const [k, v] of Object.entries(data)) {
+    row[k] = v && typeof v === 'object' && !(v instanceof Date) && 'increment' in v ? (row[k] || 0) + v.increment : v;
+  }
+};
 
 const sameValue = (a, b) => (a instanceof Date && b instanceof Date ? a.getTime() === b.getTime() : a === b);
 
@@ -42,10 +49,14 @@ function makeDb(seed = {}) {
     cow: { dailyAverage: 0, lastCalving: null, notes: null },
     milkEntry: { notes: null },
     sale: { paymentRef: null },
+    farm: { location: '', status: 'ACTIVE', milkTarget: 0, standardRate: 60, kccRate: 45 },
+    user: { active: true, emailVerifiedAt: null },
+    emailVerification: { attempts: 0, consumedAt: null },
     supplier: { notes: null },
   };
 
   function checkRules(name, data) {
+    if (name === 'user' && tables.user.some((u) => u.login === data.login)) throw Object.assign(new Error('unique'), { code: 'P2002' });
     if (name === 'cow' && tables.cow.some((c) => c.farmId === data.farmId && c.tag === data.tag)) throw Object.assign(new Error('unique'), { code: 'P2002' });
     if (name === 'milkEntry' && !tables.cow.some((c) => c.id === data.cowId && c.farmId === data.farmId)) throw Object.assign(new Error('fk'), { code: 'P2003' });
   }
@@ -62,8 +73,13 @@ function makeDb(seed = {}) {
         if (take) rows = rows.slice(0, take);
         return rows.map((r) => (include ? withIncludes(name, r) : { ...r }));
       },
-      findFirst: async ({ where, include } = {}) => {
-        const row = tables[name].find((r) => matches(r, where));
+      findFirst: async ({ where, include, orderBy } = {}) => {
+        let rows = tables[name].filter((r) => matches(r, where));
+        if (orderBy) {
+          const [key, dir] = Object.entries(orderBy)[0];
+          rows = [...rows].sort((a, b) => (a[key] > b[key] ? 1 : a[key] < b[key] ? -1 : 0) * (dir === 'desc' ? -1 : 1));
+        }
+        const row = rows[0];
         return row ? (include ? withIncludes(name, row) : { ...row }) : null;
       },
       findUnique: async ({ where, include }) => {
@@ -80,12 +96,12 @@ function makeDb(seed = {}) {
       update: async ({ where, data }) => {
         const row = tables[name].find((r) => matches(r, where));
         if (!row) throw Object.assign(new Error('not found'), { code: 'P2025' });
-        Object.assign(row, data);
+        applyUpdate(row, data);
         return { ...row };
       },
       updateMany: async ({ where, data }) => {
         const rows = tables[name].filter((r) => matches(r, where));
-        rows.forEach((r) => Object.assign(r, data));
+        rows.forEach((r) => applyUpdate(r, data));
         return { count: rows.length };
       },
       deleteMany: async ({ where }) => {
@@ -96,6 +112,16 @@ function makeDb(seed = {}) {
       },
     };
   }
+  // A transaction that throws is rolled back: every table returns to how it was.
+  db.$transaction = async (fn) => {
+    const snapshot = Object.fromEntries(MODELS.map((n) => [n, tables[n].map((r) => ({ ...r }))]));
+    try {
+      return await fn(db);
+    } catch (err) {
+      for (const n of MODELS) tables[n] = snapshot[n];
+      throw err;
+    }
+  };
   db._tables = tables;
   return db;
 }

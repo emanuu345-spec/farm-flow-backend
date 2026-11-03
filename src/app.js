@@ -10,6 +10,8 @@ const expenseRoutes = require('./routes/expenses');
 const supplierRoutes = require('./routes/suppliers');
 const paymentRoutes = require('./routes/payments');
 const farmRoutes = require('./routes/farm');
+const { signupRoutes } = require('./routes/signup');
+const { sendMail } = require('./lib/mail');
 
 // Builds the Express app. The database client is passed in so tests can use a
 // fake one; index.js passes the real one.
@@ -35,6 +37,8 @@ function createApp({ prisma, ...options }) {
   // Farm routes go behind farmAuth; platform routes behind adminAuth and
   // never share a router with farm routes.
   app.use('/api', authRoutes({ prisma, farmAuth, adminAuth, loginLimit: options.loginLimit }));
+
+  app.use('/api', signupRoutes({ prisma, mailer: options.mailer || sendMail, signupLimit: options.signupLimit, verifyLimit: options.verifyLimit, resendCooldownMs: options.resendCooldownMs }));
 
   // Farm routes. Each is mounted behind farmAuth, so req.farmId is always set.
   const deps = { prisma, requireOwner };
