@@ -2,16 +2,10 @@ const express = require('express');
 const { scoped, withFarm } = require('../lib/tenant');
 const { logActivity } = require('../lib/activity');
 const { z, text, IsoDate, up, dbDate, EXPENSE_CATEGORIES, PAYMENT_STATUS } = require('../lib/validate');
+const { ExpenseBody } = require('../lib/schemas');
 const out = require('../lib/serialize');
 
-const Body = z.object({
-  date: IsoDate,
-  category: z.enum(EXPENSE_CATEGORIES),
-  supplier: text(120),
-  description: text(300),
-  amount: z.number().min(0).max(100_000_000),
-  paymentStatus: z.enum(PAYMENT_STATUS),
-});
+const Body = ExpenseBody;
 
 // Mounted at /api/expenses behind farmAuth.
 module.exports = function expenseRoutes({ prisma, requireOwner }) {

@@ -10,6 +10,8 @@ const expenseRoutes = require('./routes/expenses');
 const supplierRoutes = require('./routes/suppliers');
 const paymentRoutes = require('./routes/payments');
 const farmRoutes = require('./routes/farm');
+const importRoutes = require('./routes/imports');
+const exportRoutes = require('./routes/exports');
 const { signupRoutes } = require('./routes/signup');
 const { ownerRoutes: inviteOwnerRoutes, publicRoutes: joinRoutes } = require('./routes/invites');
 const { ownerRoutes: tillOwnerRoutes, publicRoutes: tillPublicRoutes } = require('./routes/till');
@@ -34,7 +36,10 @@ function createApp({ prisma, ...options }) {
     .map((o) => o.trim().replace(/\/+$/, ''))
     .filter(Boolean);
   app.use(cors({ origin: (origin, cb) => cb(null, !origin || origins.includes(origin)) }));
-  app.use(express.json({ limit: '1mb' }));
+  // Spreadsheet imports post thousands of rows, so they get a larger limit, but only AFTER the
+  // caller is signed in as an owner (see the mount below). Everything else stays at 1 MB.
+  const smallJson = express.json({ limit: '1mb' });
+  app.use((req, res, next) => (req.path.startsWith('/api/imports') ? next() : smallJson(req, res, next)));
 
   app.get('/api/healthz', (_req, res) => res.json({ status: 'ok' }));
 
@@ -68,6 +73,8 @@ function createApp({ prisma, ...options }) {
   const invites = inviteOwnerRoutes(deps);
   app.use('/api/invites', farmAuth, requireOwner, invites.invites);
   app.use('/api/staff', farmAuth, requireOwner, invites.staff);
+  app.use('/api/imports', farmAuth, requireOwner, express.json({ limit: '5mb' }), importRoutes(deps));
+  app.use('/api/exports', farmAuth, requireOwner, exportRoutes(deps));
   app.use('/api/support-access', farmAuth, requireOwner, supportOwnerRoutes({ prisma }));
   app.use('/api/till-settings', farmAuth, requireOwner, tillOwnerRoutes(deps));
   app.use('/api/settings', farmAuth, farm.settings);

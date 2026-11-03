@@ -2,17 +2,10 @@ const express = require('express');
 const { scoped, withFarm } = require('../lib/tenant');
 const { logActivity } = require('../lib/activity');
 const { z, text, IsoDate, up, dbDate, COW_TYPES, COW_STATUS } = require('../lib/validate');
+const { CowBody } = require('../lib/schemas');
 const out = require('../lib/serialize');
 
-const Body = z.object({
-  tag: text(40).min(1),
-  name: text(80).min(1),
-  type: z.enum(COW_TYPES),
-  status: z.enum(COW_STATUS),
-  dailyAverage: z.number().min(0).max(100).optional(),
-  lastCalving: z.union([IsoDate, z.literal('')]).optional(),
-  notes: text(500).optional(),
-});
+const Body = CowBody;
 
 function toData(input) {
   const data = { ...input };

@@ -46,7 +46,7 @@ function makeDb(seed = {}) {
     if (name === 'user') copy.farm = tables.farm.find((f) => f.id === row.farmId);
     if (name === 'milkEntry') {
       const cow = tables.cow.find((c) => c.id === row.cowId);
-      copy.cow = cow ? { name: cow.name } : null;
+      copy.cow = cow ? { name: cow.name, tag: cow.tag } : null;
     }
     return copy;
   }
@@ -99,6 +99,20 @@ function makeDb(seed = {}) {
       findUnique: async ({ where, include }) => {
         const row = tables[name].find((r) => matches(r, where));
         return row ? (include ? withIncludes(name, row) : { ...row }) : null;
+      },
+      createMany: async ({ data, skipDuplicates }) => {
+        let count = 0;
+        for (const item of data) {
+          try {
+            checkRules(name, item);
+          } catch (err) {
+            if (skipDuplicates && err.code === 'P2002') continue;
+            throw err;
+          }
+          tables[name].push({ id: nextId(), createdAt: new Date(Date.now() + counter), ...(defaults[name] || {}), ...item });
+          count += 1;
+        }
+        return { count };
       },
       count: async ({ where } = {}) => tables[name].filter((r) => matches(r, where)).length,
       create: async ({ data, include }) => {

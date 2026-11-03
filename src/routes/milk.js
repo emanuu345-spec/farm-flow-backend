@@ -3,15 +3,10 @@ const { scoped, withFarm } = require('../lib/tenant');
 const { logActivity } = require('../lib/activity');
 const { localDate, dayStart, addDays } = require('../lib/dates');
 const { z, text, IsoDate, up, dbDate, SHIFTS } = require('../lib/validate');
+const { MilkBody } = require('../lib/schemas');
 const out = require('../lib/serialize');
 
-const Body = z.object({
-  date: IsoDate,
-  time: z.enum(SHIFTS),
-  cowId: text(80).min(1),
-  litres: z.number().min(0).max(100),
-  notes: text(500).optional(),
-});
+const Body = MilkBody;
 const RANGE_DAYS = { today: 0, week: 6, month: 30 };
 const include = { cow: { select: { name: true } } };
 
