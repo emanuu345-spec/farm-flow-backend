@@ -115,6 +115,17 @@ function makeDb(seed = {}) {
         }
         return { count };
       },
+      // Only what the routes use: group by one or more columns and sum numbers.
+      groupBy: async ({ by, where, _sum }) => {
+        const groups = new Map();
+        for (const row of tables[name].filter((r) => matches(r, where))) {
+          const key = by.map((b) => (row[b] instanceof Date ? row[b].getTime() : row[b])).join('|');
+          const group = groups.get(key) || { ...Object.fromEntries(by.map((b) => [b, row[b]])), _sum: Object.fromEntries(Object.keys(_sum || {}).map((k) => [k, 0])) };
+          for (const k of Object.keys(_sum || {})) group._sum[k] += row[k] || 0;
+          groups.set(key, group);
+        }
+        return [...groups.values()];
+      },
       count: async ({ where } = {}) => tables[name].filter((r) => matches(r, where)).length,
       create: async ({ data, include }) => {
         checkRules(name, data);
