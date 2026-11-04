@@ -17,7 +17,7 @@ const { localDate } = require('../lib/dates');
 //
 // Needs GEMINI_API_KEY (and optionally GEMINI_MODEL) in the environment.
 
-const DEFAULT_MODEL = 'gemini-2.5-flash';
+const DEFAULT_MODEL = 'gemini-3.8-flash';
 const MAX_STEPS = 6;
 const SHIFT = { type: 'STRING', enum: ['morning', 'lunch', 'evening'] };
 const str = (description) => ({ type: 'STRING', description });
@@ -231,8 +231,13 @@ module.exports = function assistantRoutes({ prisma, gemini, limit }) {
       return res.json({ reply: 'That took more steps than I can do in one go. Please ask for a smaller piece.', actions, changed: actions.some((a) => a.ok) });
     } catch (err) {
       console.error('Astro failed:', err && err.message);
-      const status = err && err.upstream === 429 ? 429 : 502;
-      return res.status(status).json({ error: status === 429 ? 'Astro is busy right now. Try again in a moment.' : 'Astro could not answer just now. Please try again.', actions, changed: actions.some((a) => a.ok) });
+      const up = err && err.upstream;
+      const status = up === 429 ? 429 : 502;
+      let error = 'Astro could not answer just now. Please try again.';
+      if (up === 429) error = 'Astro is busy right now. Try again in a moment.';
+      else if ([400, 401, 403, 404].includes(up)) error = `Astro's connection to Google was refused (error ${up}). The Gemini key or model name on the server needs checking.`;
+      else if (up) error = `Astro could not answer just now (Google error ${up}). Please try again.`;
+      return res.status(status).json({ error, actions, changed: actions.some((a) => a.ok) });
     }
   });
 
