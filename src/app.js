@@ -36,7 +36,9 @@ function createApp({ prisma, ...options }) {
     .split(',')
     .map((o) => o.trim().replace(/\/+$/, ''))
     .filter(Boolean);
-  app.use(cors({ origin: (origin, cb) => cb(null, !origin || origins.includes(origin)) }));
+  // maxAge lets the browser remember the cross-origin permission check instead of sending an
+  // extra OPTIONS request before every API call (browsers cap it at 2 hours).
+  app.use(cors({ origin: (origin, cb) => cb(null, !origin || origins.includes(origin)), maxAge: 7200 }));
   // Spreadsheet imports post thousands of rows, so they get a larger limit, but only AFTER the
   // caller is signed in as an owner (see the mount below). Everything else stays at 1 MB.
   const smallJson = express.json({ limit: '1mb' });
