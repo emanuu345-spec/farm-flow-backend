@@ -160,22 +160,52 @@ async function runTool(ctx, name, args) {
 
 // ── Gemini ───────────────────────────────────────────────────────────────────────────────────
 
-async function callGemini(body) {
-  const key = process.env.GEMINI_API_KEY;
-  const model = process.env.GEMINI_MODEL || DEFAULT_MODEL;
-  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(30_000),
-  });
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// One attempt against one model. Errors carry .upstream (Google's status) or .timeout.
+async function callModel(model, body) {
+  let res;
+  try {
+    res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': process.env.GEMINI_API_KEY },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(18_000),
+    });
+  } catch (cause) {
+    const err = new Error(`Gemini (${model}) did not answer: ${cause && cause.message}`);
+    err.timeout = true;
+    throw err;
+  }
   if (!res.ok) {
     const detail = await res.text().catch(() => '');
-    const err = new Error(`Gemini ${res.status}: ${detail.slice(0, 300)}`);
+    const err = new Error(`Gemini ${res.status} (${model}): ${detail.slice(0, 300)}`);
     err.upstream = res.status;
     throw err;
   }
   return res.json();
+}
+
+// New models are often briefly overloaded (503) or slow. Try the main model twice, then the
+// fallback model(s), before giving up. A refused key or unknown model is not retried.
+async function callGemini(body) {
+  const primary = process.env.GEMINI_MODEL || DEFAULT_MODEL;
+  const fallbacks = (process.env.GEMINI_FALLBACK_MODELS || 'gemini-flash-latest').split(',').map((m) => m.trim()).filter((m) => m && m !== primary);
+  const plan = [primary, primary, ...fallbacks];
+  let last;
+  for (let i = 0; i < plan.length; i += 1) {
+    try {
+      return await callModel(plan[i], body);
+    } catch (err) {
+      last = err;
+      console.error('Astro attempt failed:', err.message);
+      const retryable = err.timeout || [500, 503, 504].includes(err.upstream);
+      const modelProblem = [404, 400].includes(err.upstream);
+      if (!retryable && !modelProblem) break;
+      if (retryable && plan[i + 1] === plan[i]) await sleep(900);
+    }
+  }
+  throw last;
 }
 
 const Messages = z.object({
@@ -235,6 +265,7 @@ module.exports = function assistantRoutes({ prisma, gemini, limit }) {
       const status = up === 429 ? 429 : 502;
       let error = 'Astro could not answer just now. Please try again.';
       if (up === 429) error = 'Astro is busy right now. Try again in a moment.';
+      else if (up === 503 || up === 500 || (err && err.timeout)) error = 'The AI service is busy right now. Please try again in a moment.';
       else if ([400, 401, 403, 404].includes(up)) error = `Astro's connection to Google was refused (error ${up}). The Gemini key or model name on the server needs checking.`;
       else if (up) error = `Astro could not answer just now (Google error ${up}). Please try again.`;
       return res.status(status).json({ error, actions, changed: actions.some((a) => a.ok) });
