@@ -1,6 +1,6 @@
 const express = require('express');
 const { scoped } = require('../lib/tenant');
-const { localDate, dayStart } = require('../lib/dates');
+const { localDate, dayStart, addDays } = require('../lib/dates');
 const { z, text } = require('../lib/validate');
 const out = require('../lib/serialize');
 const { can, LABELS } = require('../lib/permissions');
@@ -46,11 +46,15 @@ module.exports = function farmRoutes({ prisma, requireOwner }) {
 
   farm.get('/summary', async (req, res) => {
     const day = dayStart(localDate());
-    const [f, milk, sales, activeCows] = await Promise.all([
+    const today = localDate();
+    const monthFrom = dayStart(`${today.slice(0, 7)}-01`);
+    const [f, milk, sales, activeCows, monthSales, yesterdaySales] = await Promise.all([
       prisma.farm.findUnique({ where: { id: req.farmId } }),
       prisma.milkEntry.findMany({ where: scoped(req, { date: day }) }),
       prisma.sale.findMany({ where: scoped(req, { date: day }) }),
       prisma.cow.count({ where: scoped(req, { status: { not: 'SOLD' } }) }),
+      prisma.sale.findMany({ where: scoped(req, { date: { gte: monthFrom, lte: day } }) }),
+      prisma.sale.findMany({ where: scoped(req, { date: dayStart(addDays(today, -1)) }) }),
     ]);
     const money = can(req.user.role, 'money:view');
     const kccLitres = sales.filter((s) => s.category === 'KCC').reduce((sum, s) => sum + s.litres, 0);
@@ -61,6 +65,8 @@ module.exports = function farmRoutes({ prisma, requireOwner }) {
       remainingLitres: Math.max(0, Math.round((milked - sold) * 10) / 10),
       todayLitres: Math.round(milk.reduce((sum, m) => sum + m.litres, 0) * 10) / 10,
       todayRevenue: money ? sales.reduce((sum, s) => sum + s.amount, 0) : 0,
+      yesterdayRevenue: money ? yesterdaySales.reduce((sum, s) => sum + s.amount, 0) : 0,
+      monthRevenue: money ? monthSales.reduce((sum, s) => sum + s.amount, 0) : 0,
       kccLitres,
       kccLoss: money ? Math.round(kccLitres * Math.max(0, f.standardRate - f.kccRate)) : 0,
       activeCows,

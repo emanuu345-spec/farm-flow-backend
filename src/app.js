@@ -10,6 +10,8 @@ const expenseRoutes = require('./routes/expenses');
 const supplierRoutes = require('./routes/suppliers');
 const paymentRoutes = require('./routes/payments');
 const farmRoutes = require('./routes/farm');
+const reportRoutes = require('./routes/reports');
+const assistantRoutes = require('./routes/assistant');
 const importRoutes = require('./routes/imports');
 const { publicRoutes: resetPublicRoutes, ownerRoutes: resetOwnerRoutes } = require('./routes/passwordReset');
 const exportRoutes = require('./routes/exports');
@@ -82,6 +84,9 @@ function createApp({ prisma, ...options }) {
   app.use('/api/exports', farmAuth, requireOwner, exportRoutes(deps));
   app.use('/api/support-access', farmAuth, requireOwner, supportOwnerRoutes({ prisma }));
   app.use('/api/till-settings', farmAuth, requireOwner, tillOwnerRoutes(deps));
+  app.use('/api/reports', farmAuth, reportRoutes(deps));
+  // Astro, the assistant: acts only through the routes above, with the caller's own token.
+  app.use('/api/assistant', farmAuth, assistantRoutes({ prisma, gemini: options.gemini, limit: options.assistantLimit }));
   app.use('/api/settings', farmAuth, farm.settings);
   app.use('/api/farm', farmAuth, farm.farm);
   app.use('/api/activity', farmAuth, farm.activity);
