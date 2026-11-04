@@ -90,3 +90,69 @@ test('bad input is refused and signed-out callers get nothing', async () => {
   const anon = await fetch(base + '/api/assistant', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ messages: [{ role: 'user', text: 'hi' }] }) });
   assert.equal(anon.status, 401);
 });
+
+// ── OpenAI as the main provider, Gemini as the fallback ─────────────────────────────────────
+
+async function withApp(options, run) {
+  const app = createApp({ prisma: db, assistantLimit: (_q, _s, next) => next(), ...options }).listen(0);
+  await new Promise((r) => app.once('listening', r));
+  try { await run(`http://127.0.0.1:${app.address().port}`); } finally { app.close(); }
+}
+const askAt = (url, text) => fetch(`${url}/api/assistant`, { method: 'POST', headers: { Authorization: `Bearer ${signFarmToken({ id: 'owner' })}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ messages: [{ role: 'user', text }] }) });
+
+test('OpenAI runs a tool, gets the result back in its own format, and answers', async () => {
+  const sent = [];
+  const turns = [
+    { choices: [{ message: { role: 'assistant', content: null, tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'get_farm_summary', arguments: '{}' } }] } }] },
+    { choices: [{ message: { role: 'assistant', content: 'You have milked 12 L today.' } }] },
+  ];
+  await withApp({ openai: async (body) => { sent.push(body); return turns.shift(); } }, async (url) => {
+    const body = await (await askAt(url, 'how is today')).json();
+    assert.equal(body.reply, 'You have milked 12 L today.');
+  });
+  assert.equal(sent[0].messages[0].role, 'system');
+  assert.equal(sent[0].tools[0].type, 'function');
+  assert.equal(sent[0].tools.find((t) => t.function.name === 'record_milk').function.parameters.properties.litres.type, 'number', 'types are lower case for OpenAI');
+  const last = sent[1].messages;
+  assert.equal(last[last.length - 2].tool_calls[0].id, 'call_1');
+  assert.equal(last[last.length - 1].role, 'tool');
+  assert.equal(last[last.length - 1].tool_call_id, 'call_1');
+});
+
+test('if OpenAI is down, Gemini answers instead', async () => {
+  const down = async () => { const e = new Error('OpenAI 503'); e.upstream = 503; throw e; };
+  const backup = async () => ({ candidates: [{ content: { role: 'model', parts: [{ text: 'Gemini here.' }] } }] });
+  await withApp({ openai: down, gemini: backup }, async (url) => {
+    const res = await askAt(url, 'hello');
+    assert.equal(res.status, 200);
+    assert.equal((await res.json()).reply, 'Gemini here.');
+  });
+});
+
+test('if both are down the person gets a clear message, and out-of-credit is named', async () => {
+  const broke = async () => { const e = new Error('OpenAI 429 insufficient_quota'); e.upstream = 429; e.quota = true; throw e; };
+  const down = async () => { const e = new Error('Gemini 503'); e.upstream = 503; throw e; };
+  await withApp({ openai: broke, gemini: down }, async (url) => {
+    const res = await askAt(url, 'hello');
+    assert.equal(res.status, 502);
+    assert.match((await res.json()).error, /busy/);
+  });
+  await withApp({ openai: broke }, async (url) => {
+    const res = await askAt(url, 'hello');
+    assert.match((await res.json()).error, /out of credit/);
+  });
+});
+
+test('a role still cannot use a forbidden tool through OpenAI either', async () => {
+  const turns = [
+    { choices: [{ message: { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'record_sale', arguments: JSON.stringify({ customer: 'X', litres: 1, rate: 50 }) } }] } }] },
+    { choices: [{ message: { role: 'assistant', content: 'Not allowed.' } }] },
+  ];
+  await withApp({ openai: async () => turns.shift() }, async (url) => {
+    const res = await fetch(`${url}/api/assistant`, { method: 'POST', headers: { Authorization: `Bearer ${signFarmToken({ id: 'milker' })}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ messages: [{ role: 'user', text: 'sell' }] }) });
+    const body = await res.json();
+    assert.equal(body.changed, false);
+    assert.equal(body.actions[0].ok, false);
+  });
+  assert.equal((await get('/api/sales')).length, 0);
+});

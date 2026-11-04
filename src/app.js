@@ -86,7 +86,7 @@ function createApp({ prisma, ...options }) {
   app.use('/api/till-settings', farmAuth, requireOwner, tillOwnerRoutes(deps));
   app.use('/api/reports', farmAuth, reportRoutes(deps));
   // Astro, the assistant: acts only through the routes above, with the caller's own token.
-  app.use('/api/assistant', farmAuth, assistantRoutes({ prisma, gemini: options.gemini, limit: options.assistantLimit }));
+  app.use('/api/assistant', farmAuth, assistantRoutes({ prisma, gemini: options.gemini, openai: options.openai, limit: options.assistantLimit }));
   app.use('/api/settings', farmAuth, farm.settings);
   app.use('/api/farm', farmAuth, farm.farm);
   app.use('/api/activity', farmAuth, farm.activity);

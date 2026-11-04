@@ -3,8 +3,9 @@ const rateLimit = require('express-rate-limit');
 const { z } = require('../lib/validate');
 const { can, LABELS } = require('../lib/permissions');
 const { localDate } = require('../lib/dates');
+const { pickProvider } = require('../lib/astroProviders');
 
-// Astro, the farm assistant (Google Gemini).
+// Astro, the farm assistant (OpenAI or Google Gemini, see lib/astroProviders.js).
 //
 // SAFETY MODEL: Astro never touches the database. Every tool it uses is an ordinary call to this
 // same API, made WITH THE SIGNED-IN USER'S OWN TOKEN. So the role gate, validation, the "cannot
@@ -15,9 +16,8 @@ const { localDate } = require('../lib/dates');
 //   POST /api/assistant   { messages: [{ role: 'user' | 'assistant', text }] }
 //                      -> { reply, actions: [{ tool, ok, summary }], changed: boolean }
 //
-// Needs GEMINI_API_KEY (and optionally GEMINI_MODEL) in the environment.
+// Needs OPENAI_API_KEY or GEMINI_API_KEY (and optionally OPENAI_MODEL / GEMINI_MODEL) in the environment.
 
-const DEFAULT_MODEL = 'gemini-3.8-flash';
 const MAX_STEPS = 6;
 const SHIFT = { type: 'STRING', enum: ['morning', 'lunch', 'evening'] };
 const str = (description) => ({ type: 'STRING', description });
@@ -41,7 +41,6 @@ const TOOLS = [
   { name: 'add_contact', permission: 'contacts:write', description: 'Add a contact (vet, supplier, buyer).', params: { name: str('Name'), role: str('e.g. Veterinary'), phone: str('Phone number'), notes: str('Optional') }, required: ['name', 'role', 'phone'] },
 ];
 
-const objectSchema = (t) => ({ type: 'OBJECT', properties: t.params, ...(t.required?.length ? { required: t.required } : {}) });
 const visibleTools = (role) => TOOLS.filter((t) => !t.permission || can(role, t.permission));
 
 function systemPrompt({ user, farm, today }) {
@@ -158,63 +157,12 @@ async function runTool(ctx, name, args) {
   }
 }
 
-// ── Gemini ───────────────────────────────────────────────────────────────────────────────────
-
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-// One attempt against one model. Errors carry .upstream (Google's status) or .timeout.
-async function callModel(model, body) {
-  let res;
-  try {
-    res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': process.env.GEMINI_API_KEY },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(18_000),
-    });
-  } catch (cause) {
-    const err = new Error(`Gemini (${model}) did not answer: ${cause && cause.message}`);
-    err.timeout = true;
-    throw err;
-  }
-  if (!res.ok) {
-    const detail = await res.text().catch(() => '');
-    const err = new Error(`Gemini ${res.status} (${model}): ${detail.slice(0, 300)}`);
-    err.upstream = res.status;
-    throw err;
-  }
-  return res.json();
-}
-
-// New models are often briefly overloaded (503) or slow. Try the main model twice, then the
-// fallback model(s), before giving up. A refused key or unknown model is not retried.
-async function callGemini(body) {
-  const primary = process.env.GEMINI_MODEL || DEFAULT_MODEL;
-  const fallbacks = (process.env.GEMINI_FALLBACK_MODELS || 'gemini-flash-latest').split(',').map((m) => m.trim()).filter((m) => m && m !== primary);
-  const plan = [primary, primary, ...fallbacks];
-  let last;
-  for (let i = 0; i < plan.length; i += 1) {
-    try {
-      return await callModel(plan[i], body);
-    } catch (err) {
-      last = err;
-      console.error('Astro attempt failed:', err.message);
-      const retryable = err.timeout || [500, 503, 504].includes(err.upstream);
-      const modelProblem = [404, 400].includes(err.upstream);
-      if (!retryable && !modelProblem) break;
-      if (retryable && plan[i + 1] === plan[i]) await sleep(900);
-    }
-  }
-  throw last;
-}
-
 const Messages = z.object({
   messages: z.array(z.object({ role: z.enum(['user', 'assistant']), text: z.string().trim().min(1).max(2000) })).min(1).max(24),
 });
 
-module.exports = function assistantRoutes({ prisma, gemini, limit }) {
+module.exports = function assistantRoutes({ prisma, gemini, openai, limit }) {
   const router = express.Router();
-  const ask = gemini || callGemini;
   const limiter = limit || rateLimit({
     windowMs: 60_000, limit: 15, standardHeaders: true, legacyHeaders: false,
     keyGenerator: (req) => `astro:${req.user ? req.user.id : 'anon'}`,
@@ -222,52 +170,46 @@ module.exports = function assistantRoutes({ prisma, gemini, limit }) {
     handler: (_req, res) => res.status(429).json({ error: 'Astro needs a short breather. Try again in a minute.' }),
   });
 
-  router.get('/status', (_req, res) => res.json({ enabled: Boolean(gemini || process.env.GEMINI_API_KEY) }));
+  router.get('/status', (_req, res) => res.json({ enabled: Boolean(pickProvider({ gemini, openai })) }));
 
   router.post('/', limiter, async (req, res) => {
-    if (!gemini && !process.env.GEMINI_API_KEY) return res.status(503).json({ error: 'Astro is not switched on yet. Please check back soon.' });
+    const provider = pickProvider({ gemini, openai });
+    if (!provider) return res.status(503).json({ error: 'Astro is not switched on yet. Please check back soon.' });
     const { messages } = Messages.parse(req.body);
     if (messages[messages.length - 1].role !== 'user') return res.status(400).json({ error: 'The last message must be from you' });
     const farm = await prisma.farm.findUnique({ where: { id: req.farmId } });
     const today = localDate();
     const ctx = { port: req.socket.localPort, authorization: req.headers.authorization, role: req.user.role, today };
     const tools = visibleTools(req.user.role);
-    const contents = messages.map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.text }] }));
+    const system = systemPrompt({ user: req.user, farm, today });
+    const convo = messages.map((m) => (m.role === 'assistant' ? { role: 'assistant', text: m.text } : { role: 'user', text: m.text }));
     const actions = [];
+    const done = (reply) => res.json({ reply, actions, changed: actions.some((a) => a.ok) });
     try {
       for (let step = 0; step < MAX_STEPS; step += 1) {
-        const data = await ask({
-          systemInstruction: { parts: [{ text: systemPrompt({ user: req.user, farm, today }) }] },
-          contents,
-          tools: [{ functionDeclarations: tools.map((t) => ({ name: t.name, description: t.description, ...(Object.keys(t.params).length ? { parameters: objectSchema(t) } : {}) })) }],
-          generationConfig: { temperature: 0.4, maxOutputTokens: 1500 },
-        });
-        const content = data?.candidates?.[0]?.content;
-        const parts = content?.parts || [];
-        const calls = parts.filter((p) => p.functionCall);
-        if (!calls.length) {
-          const reply = parts.map((p) => p.text || '').join('').trim();
-          return res.json({ reply: reply || 'Sorry, I could not come up with an answer. Please try again.', actions, changed: actions.some((a) => a.ok) });
-        }
-        contents.push(content);
-        const responses = [];
-        for (const part of calls) {
-          const { response, action } = await runTool(ctx, part.functionCall.name, part.functionCall.args);
+        const turn = await provider.generate({ system, convo, tools });
+        if (!turn.calls.length) return done(turn.text || 'Sorry, I could not come up with an answer. Please try again.');
+        convo.push({ role: 'assistant', text: turn.text, calls: turn.calls, raw: turn.raw });
+        const results = [];
+        for (const call of turn.calls) {
+          const { response, action } = await runTool(ctx, call.name, call.args);
           if (action) actions.push(action);
-          responses.push({ functionResponse: { name: part.functionCall.name, response } });
+          results.push({ id: call.id, name: call.name, response });
         }
-        contents.push({ role: 'user', parts: responses });
+        convo.push({ role: 'tool', results });
       }
-      return res.json({ reply: 'That took more steps than I can do in one go. Please ask for a smaller piece.', actions, changed: actions.some((a) => a.ok) });
+      return done('That took more steps than I can do in one go. Please ask for a smaller piece.');
     } catch (err) {
       console.error('Astro failed:', err && err.message);
       const up = err && err.upstream;
-      const status = up === 429 ? 429 : 502;
+      const status = up === 429 && !err.quota ? 429 : 502;
       let error = 'Astro could not answer just now. Please try again.';
-      if (up === 429) error = 'Astro is busy right now. Try again in a moment.';
-      else if (up === 503 || up === 500 || (err && err.timeout)) error = 'The AI service is busy right now. Please try again in a moment.';
-      else if ([400, 401, 403, 404].includes(up)) error = `Astro's connection to Google was refused (error ${up}). The Gemini key or model name on the server needs checking.`;
-      else if (up) error = `Astro could not answer just now (Google error ${up}). Please try again.`;
+      const who = (err && err.providerName) || provider.name;
+      if (err && err.quota) error = `Astro's ${who} account is out of credit. The administrator needs to top it up.`;
+      else if (up === 429) error = 'Astro is busy right now. Try again in a moment.';
+      else if (up === 500 || up === 502 || up === 503 || up === 504 || (err && err.timeout)) error = 'The AI service is busy right now. Please try again in a moment.';
+      else if ([400, 401, 403, 404].includes(up)) error = `Astro's connection to ${who} was refused (error ${up}). The API key or model name on the server needs checking.`;
+      else if (up) error = `Astro could not answer just now (${who} error ${up}). Please try again.`;
       return res.status(status).json({ error, actions, changed: actions.some((a) => a.ok) });
     }
   });
