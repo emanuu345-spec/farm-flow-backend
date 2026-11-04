@@ -54,7 +54,11 @@ module.exports = function farmRoutes({ prisma, requireOwner }) {
     ]);
     const money = can(req.user.role, 'money:view');
     const kccLitres = sales.filter((s) => s.category === 'KCC').reduce((sum, s) => sum + s.litres, 0);
+    const milked = Math.round(milk.reduce((sum, m) => sum + m.litres, 0) * 10) / 10;
+    const sold = Math.round(sales.reduce((sum, s) => sum + s.litres, 0) * 10) / 10;
     res.json({
+      soldLitres: sold,
+      remainingLitres: Math.max(0, Math.round((milked - sold) * 10) / 10),
       todayLitres: Math.round(milk.reduce((sum, m) => sum + m.litres, 0) * 10) / 10,
       todayRevenue: money ? sales.reduce((sum, s) => sum + s.amount, 0) : 0,
       kccLitres,

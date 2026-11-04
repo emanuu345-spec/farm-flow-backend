@@ -28,6 +28,7 @@ const SaleBody = z.object({
   rate: z.number().min(0).max(10_000),
   status: z.enum(SALE_STATUS),
   paymentRef: text(60).optional(),
+  overrideReason: text(200).optional(),
 });
 
 const ExpenseBody = z.object({

@@ -108,7 +108,7 @@ test('a farmId in the request body is ignored; records land in the signed-in far
 // ── What each farm CAN do ─────────────────────────────────────────────────────
 
 test('owner and staff of Farm A can record milk, sales, expenses and contacts', async () => {
-  const cow = { date: today, time: 'evening', cowId: 'cowA', litres: 7.5 };
+  const cow = { date: today, time: 'evening', cowId: 'cowA', litres: 25 };
   const milk = await as('staffA', 'POST', '/api/milk/entries', cow);
   assert.equal(milk.status, 201);
   assert.equal((await json(milk)).cowName, 'Wanjiku');
@@ -117,7 +117,7 @@ test('owner and staff of Farm A can record milk, sales, expenses and contacts', 
   assert.equal((await as('ownerA', 'POST', '/api/suppliers', { name: 'Dr A', role: 'Vet', phone: '0711', status: 'active' })).status, 201);
 
   const summary = await json(await as('ownerA', 'GET', '/api/farm/summary'));
-  assert.equal(summary.todayLitres, 7.5);
+  assert.equal(summary.todayLitres, 25);
   assert.equal(summary.todayRevenue, 1200);
 });
 

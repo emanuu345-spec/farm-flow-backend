@@ -1,5 +1,6 @@
 const express = require('express');
-const { scoped } = require('../lib/tenant');
+const { scoped, withFarm } = require('../lib/tenant');
+const { parseMpesaSms } = require('../lib/mpesaSms');
 const { logActivity } = require('../lib/activity');
 const { z } = require('../lib/validate');
 const out = require('../lib/serialize');
@@ -12,6 +13,19 @@ module.exports = function paymentRoutes({ prisma, requireOwner }) {
 
   router.get('/', async (req, res) => {
     res.json((await prisma.mpesaPayment.findMany({ where: scoped(req), orderBy: { receivedAt: 'desc' } })).map(out.payment));
+  });
+
+  // Record a payment by pasting the M-Pesa confirmation message (works for any Till,
+  // Paybill or phone number, no Safaricom developer setup). Always starts as "review".
+  router.post('/paste', async (req, res) => {
+    const { message } = z.object({ message: z.string().trim().min(10).max(1000) }).parse(req.body);
+    const parsed = parseMpesaSms(message);
+    if (!parsed) return res.status(422).json({ error: 'That does not look like an M-Pesa confirmation message. Paste the whole SMS, including the code and the amount.' });
+    const dup = await prisma.mpesaPayment.findFirst({ where: scoped(req, { transactionId: parsed.transactionId }) });
+    if (dup) return res.status(409).json({ error: `Payment ${parsed.transactionId} is already recorded.` });
+    const created = await prisma.mpesaPayment.create({ data: withFarm(req, { ...parsed, litres: 0, status: 'REVIEW' }) });
+    await logActivity(prisma, req, { type: 'payment', title: 'Payment recorded from message', detail: `${parsed.customer} · KES ${parsed.amount.toLocaleString('en-KE')}` });
+    res.status(201).json(out.payment(created));
   });
 
   router.patch('/:id', async (req, res) => {

@@ -16,7 +16,7 @@ const db = makeDb({
   farm: [farm('A'), farm('B')],
   user: [user('ownerA', 'A', 'OWNER'), user('manager', 'A', 'MANAGER'), user('staff', 'A', 'STAFF'), user('milker', 'A', 'MILKER'), user('viewer', 'A', 'VIEWER'), user('ownerB', 'B', 'OWNER'), user('staffB', 'B', 'STAFF')],
   cow: [{ id: 'cowA', farmId: 'A', name: 'Daisy', tag: 'T1', type: 'MILKING', status: 'ACTIVE', createdAt: new Date() }],
-  milkEntry: [{ id: 'mA', farmId: 'A', cowId: 'cowA', date: day, shift: 'MORNING', litres: 8, createdAt: new Date() }, { id: 'mB', farmId: 'B', cowId: 'cowB', date: day, shift: 'MORNING', litres: 3, createdAt: new Date() }],
+  milkEntry: [{ id: 'mA', farmId: 'A', cowId: 'cowA', date: day, shift: 'MORNING', litres: 8, createdAt: new Date() }, { id: 'mB', farmId: 'B', cowId: 'cowB', date: day, shift: 'MORNING', litres: 3, createdAt: new Date() }, { id: 'mA2', farmId: 'A', cowId: 'cowA', date: day, shift: 'EVENING', litres: 30, createdAt: new Date() }],
   sale: [{ id: 'sA', farmId: 'A', date: day, customer: 'KCC', category: 'KCC', litres: 10, rate: 45, amount: 450, status: 'PENDING', paymentRef: null, createdAt: new Date() }],
   expense: [{ id: 'eA', farmId: 'A', date: day, category: 'FEED', supplier: 'Feeds', description: 'Meal', amount: 1000, paymentStatus: 'CREDIT', createdAt: new Date() }],
   supplier: [{ id: 'spA', farmId: 'A', name: 'Dr Akinyi', role: 'Vet', phone: '0712', status: 'ACTIVE', notes: null, createdAt: new Date() }],
