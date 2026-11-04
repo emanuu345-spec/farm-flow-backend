@@ -1,4 +1,5 @@
 const { verifyToken } = require('../lib/tokens');
+const { can, actionFor } = require('../lib/permissions');
 
 // Gatekeepers for the API. Built with the database client passed in, so the
 // tests can use a fake database.
@@ -67,7 +68,15 @@ function makeAuth({ prisma }) {
     return next();
   }
 
-  return { farmAuth, requireOwner, adminAuth };
+  // Gate for a whole resource router: the HTTP method decides which permission is needed
+  // (GET -> view, POST/PATCH -> write, DELETE -> delete). See lib/permissions.js.
+  const gate = (resource) => (req, res, next) => {
+    const action = actionFor(req.method, resource);
+    if (can(req.user?.role, `${resource}:${action}`)) return next();
+    return res.status(403).json({ error: 'Your role does not allow this. Ask the farm owner.' });
+  };
+
+  return { farmAuth, requireOwner, adminAuth, gate };
 }
 
 module.exports = { makeAuth };

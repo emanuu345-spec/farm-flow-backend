@@ -27,7 +27,7 @@ function farmView(f) {
   return {
     id: f.id, name: f.name, location: f.location, status: f.status, createdAt: f.createdAt,
     owner: owner ? personView(owner) : null,
-    staffCount: users.filter((u) => u.role === 'STAFF').length,
+    staffCount: users.filter((u) => u.role !== 'OWNER').length,
     subscription: subscriptionView(f.subscription),
   };
 }
@@ -60,7 +60,7 @@ module.exports = function platformRoutes({ prisma }) {
     ] = await Promise.all([
       count('farm'), count('farm', { status: 'ACTIVE' }), count('farm', { status: 'SUSPENDED' }), count('farm', { status: 'DEACTIVATED' }),
       count('farm', { createdAt: since(7) }), count('farm', { createdAt: since(30) }),
-      count('user', { role: 'OWNER' }), count('user', { role: 'STAFF' }),
+      count('user', { role: 'OWNER' }), count('user', { role: { not: 'OWNER' } }),
       count('cow'), count('milkEntry', { date: { gte: monthStart } }), count('sale'), count('mpesaPayment'), count('activity', { createdAt: since(7) }),
       count('subscription', { status: 'TRIALING', trialEndsAt: { gte: now, lte: in7 } }),
       ...SUB_STATUS.map((status) => count('subscription', { status })),

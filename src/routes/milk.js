@@ -38,7 +38,19 @@ module.exports = function milkRoutes({ prisma, requireOwner }) {
     res.status(201).json(out.milk(created));
   });
 
-  router.delete('/entries/:id', requireOwner, async (req, res) => {
+  router.patch('/entries/:id', async (req, res) => {
+    const input = Body.omit({ cowId: true }).partial().parse(req.body);
+    const data = {};
+    if (input.date !== undefined) data.date = dbDate(input.date);
+    if (input.time !== undefined) data.shift = up(input.time);
+    if (input.litres !== undefined) data.litres = input.litres;
+    if (input.notes !== undefined) data.notes = input.notes || null;
+    const { count } = await prisma.milkEntry.updateMany({ where: scoped(req, { id: req.params.id }), data });
+    if (!count) return res.status(404).json({ error: 'Entry not found' });
+    res.json(out.milk(await prisma.milkEntry.findFirst({ where: scoped(req, { id: req.params.id }), include })));
+  });
+
+  router.delete('/entries/:id', async (req, res) => {
     const { count } = await prisma.milkEntry.deleteMany({ where: scoped(req, { id: req.params.id }) });
     if (!count) return res.status(404).json({ error: 'Entry not found' });
     res.status(204).end();

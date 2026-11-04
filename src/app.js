@@ -25,7 +25,7 @@ const { sendMail } = require('./lib/mail');
 // fake one; index.js passes the real one.
 function createApp({ prisma, ...options }) {
   const app = express();
-  const { farmAuth, requireOwner, adminAuth } = makeAuth({ prisma });
+  const { farmAuth, requireOwner, adminAuth, gate } = makeAuth({ prisma });
 
   app.disable('x-powered-by');
   // Render sits one proxy in front of the app; trust it so req.ip is the caller's.
@@ -68,12 +68,12 @@ function createApp({ prisma, ...options }) {
   // Farm routes. Each is mounted behind farmAuth, so req.farmId is always set.
   const deps = { prisma, requireOwner };
   const farm = farmRoutes(deps);
-  app.use('/api/cows', farmAuth, cowRoutes(deps));
-  app.use('/api/milk', farmAuth, milkRoutes(deps));
-  app.use('/api/sales', farmAuth, saleRoutes(deps));
-  app.use('/api/expenses', farmAuth, expenseRoutes(deps));
-  app.use('/api/suppliers', farmAuth, supplierRoutes(deps));
-  app.use('/api/payments', farmAuth, paymentRoutes(deps));
+  app.use('/api/cows', farmAuth, gate('herd'), cowRoutes(deps));
+  app.use('/api/milk', farmAuth, gate('milk'), milkRoutes(deps));
+  app.use('/api/sales', farmAuth, gate('sales'), saleRoutes(deps));
+  app.use('/api/expenses', farmAuth, gate('expenses'), expenseRoutes(deps));
+  app.use('/api/suppliers', farmAuth, gate('contacts'), supplierRoutes(deps));
+  app.use('/api/payments', farmAuth, gate('payments'), paymentRoutes(deps));
   const invites = inviteOwnerRoutes(deps);
   app.use('/api/invites', farmAuth, requireOwner, invites.invites);
   app.use('/api/staff', farmAuth, requireOwner, invites.staff);

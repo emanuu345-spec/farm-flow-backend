@@ -14,7 +14,7 @@ module.exports = function paymentRoutes({ prisma, requireOwner }) {
     res.json((await prisma.mpesaPayment.findMany({ where: scoped(req), orderBy: { receivedAt: 'desc' } })).map(out.payment));
   });
 
-  router.patch('/:id', requireOwner, async (req, res) => {
+  router.patch('/:id', async (req, res) => {
     z.object({ status: z.literal('matched') }).parse(req.body);
     const { count } = await prisma.mpesaPayment.updateMany({ where: scoped(req, { id: req.params.id }), data: { status: 'MATCHED' } });
     if (!count) return res.status(404).json({ error: 'Payment not found' });

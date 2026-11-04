@@ -4,7 +4,9 @@
 //
 // Use it to try the frontend (npm run dev:web in the frontend repo) or to show a client.
 // Sign in as:  owner@demo.test / Demo@Pass1   (farm owner)
-//              wanjiku / Demo@Pass1           (staff)
+//              wanjiku / Demo@Pass1           (farm hand)
+//              peter / Demo@Pass1             (milker: records milk, sees no money)
+//              grace / Demo@Pass1             (accountant)
 //              founder@demo.test / Demo@Pass1 (platform admin: POST /api/platform/auth/login)
 // Emailed sign-up codes are printed here instead of being sent.
 // On start it also prints a fresh staff invite link and a farm-owner invite link.
@@ -29,6 +31,8 @@ const db = makeDb({
   user: [
     { id: 'u1', farmId: 'demo', role: 'OWNER', name: 'Joseph Mwangi', login: 'owner@demo.test', email: 'owner@demo.test', active: true, password: hash, createdAt: at(60 * 24 * 30) },
     { id: 'u2', farmId: 'demo', role: 'STAFF', name: 'Wanjiku Kamau', login: 'wanjiku', email: null, active: true, password: hash, createdAt: at(60 * 24 * 10) },
+    { id: 'u3', farmId: 'demo', role: 'MILKER', name: 'Peter Otieno', login: 'peter', email: null, active: true, password: hash, createdAt: at(60 * 24 * 5) },
+    { id: 'u4', farmId: 'demo', role: 'ACCOUNTANT', name: 'Grace Achieng', login: 'grace', email: null, active: true, password: hash, createdAt: at(60 * 24 * 4) },
   ],
   subscription: [{ id: 'sub1', farmId: 'demo', plan: 'TRIAL', status: 'TRIALING', trialEndsAt: new Date(Date.now() + 9 * 86_400_000), currentPeriodEnd: null }],
   cow: [

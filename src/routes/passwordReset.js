@@ -37,7 +37,7 @@ const codeHash = (userId, code) => crypto.createHmac('sha256', secret()).update(
 const tokenHash = (token) => crypto.createHash('sha256').update(token).digest('hex');
 const sameHash = (a, b) => a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
 const frontendOrigin = () => (process.env.FRONTEND_URL || 'http://localhost:5173').split(',')[0].trim().replace(/\/+$/, '');
-const session = (user) => ({ token: signFarmToken(user), user: { id: user.id, name: user.name, role: user.role, farmId: user.farmId } });
+const session = (user) => ({ token: signFarmToken(user), user: { id: user.id, name: user.name, login: user.login, role: user.role, farmId: user.farmId } });
 const LINK_INVALID = 'This link is not valid any more. Ask your farm owner for a new one.';
 
 // Sets the new password and ends older sessions, all in one transaction. Returns the user,
@@ -137,8 +137,8 @@ function ownerRoutes({ prisma }) {
 
   router.post('/:id/reset-link', async (req, res) => {
     const body = z.object({ phone: text(20).optional() }).parse(req.body ?? {});
-    // Only STAFF of THIS farm: the owner, or anyone in another farm, is "not found".
-    const worker = await prisma.user.findFirst({ where: scoped(req, { id: req.params.id, role: 'STAFF' }) });
+    // Any non-owner of THIS farm: the owner, or anyone in another farm, is "not found".
+    const worker = await prisma.user.findFirst({ where: scoped(req, { id: req.params.id, role: { not: 'OWNER' } }) });
     if (!worker) return res.status(404).json({ error: 'Staff member not found' });
 
     const digits = String(body.phone || '').replace(/[\s-]/g, '');

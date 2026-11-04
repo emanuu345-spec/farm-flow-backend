@@ -28,7 +28,18 @@ module.exports = function expenseRoutes({ prisma, requireOwner }) {
     res.status(201).json(out.expense(created));
   });
 
-  router.delete('/:id', requireOwner, async (req, res) => {
+  router.patch('/:id', async (req, res) => {
+    const input = Body.partial().parse(req.body);
+    const data = { ...input };
+    if (input.date !== undefined) data.date = dbDate(input.date);
+    if (input.category !== undefined) data.category = up(input.category);
+    if (input.paymentStatus !== undefined) data.paymentStatus = up(input.paymentStatus);
+    const { count } = await prisma.expense.updateMany({ where: scoped(req, { id: req.params.id }), data });
+    if (!count) return res.status(404).json({ error: 'Expense not found' });
+    res.json(out.expense(await prisma.expense.findFirst({ where: scoped(req, { id: req.params.id }) })));
+  });
+
+  router.delete('/:id', async (req, res) => {
     const { count } = await prisma.expense.deleteMany({ where: scoped(req, { id: req.params.id }) });
     if (!count) return res.status(404).json({ error: 'Expense not found' });
     res.status(204).end();

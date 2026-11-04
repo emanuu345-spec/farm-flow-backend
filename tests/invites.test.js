@@ -71,7 +71,7 @@ test('anyone with the link can check it, and sees only the farm name', async () 
   const res = await call('GET', `/api/join/${invite.token}`);
   assert.equal(res.status, 200);
   const body = await res.json();
-  assert.deepEqual(Object.keys(body).sort(), ['expiresAt', 'farmName', 'label']);
+  assert.deepEqual(Object.keys(body).sort(), ['expiresAt', 'farmName', 'label', 'role', 'roleLabel']);
   assert.equal(body.farmName, 'Farm A');
   assert.equal((await call('GET', '/api/join/' + 'z'.repeat(43))).status, 404);
   assert.equal((await call('GET', '/api/join/short')).status, 404);

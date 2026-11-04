@@ -39,7 +39,7 @@ module.exports = function cowRoutes({ prisma, requireOwner }) {
     res.json(out.cow(await prisma.cow.findFirst({ where: scoped(req, { id: req.params.id }) })));
   });
 
-  router.delete('/:id', requireOwner, async (req, res) => {
+  router.delete('/:id', async (req, res) => {
     const { count } = await prisma.cow.deleteMany({ where: scoped(req, { id: req.params.id }) });
     if (!count) return res.status(404).json({ error: 'Cow not found' });
     res.status(204).end();

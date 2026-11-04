@@ -196,6 +196,8 @@ model StaffInvite {
   createdById String
   createdBy   User      @relation("InviteCreator", fields: [createdById], references: [id], onDelete: Restrict)
   label       String?
+  // The role the new person gets when they accept (never OWNER).
+  role        FarmRole  @default(STAFF)
   tokenHash   String    @unique
   expiresAt   DateTime
   usedAt      DateTime?
@@ -355,7 +357,11 @@ enum ResetMethod {
 
 enum FarmRole {
   OWNER
+  MANAGER
   STAFF
+  MILKER
+  ACCOUNTANT
+  VIEWER
 }
 
 enum Plan {

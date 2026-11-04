@@ -3,6 +3,7 @@ const { scoped } = require('../lib/tenant');
 const { localDate, dayStart } = require('../lib/dates');
 const { z, text } = require('../lib/validate');
 const out = require('../lib/serialize');
+const { can, LABELS } = require('../lib/permissions');
 
 const SettingsBody = z.object({
   farmName: text(80).min(1),
@@ -12,14 +13,15 @@ const SettingsBody = z.object({
   kccRate: z.coerce.number().min(0).max(10_000),
 });
 
+// People who cannot see money (a milker) get the milk target but not the prices.
 const settingsOf = (farm, user) => ({
   farmName: farm.name,
   location: farm.location,
   milkTarget: farm.milkTarget,
-  standardRate: farm.standardRate,
-  kccRate: farm.kccRate,
+  standardRate: can(user.role, 'money:view') ? farm.standardRate : 0,
+  kccRate: can(user.role, 'money:view') ? farm.kccRate : 0,
   ownerName: user.name,
-  ownerRole: user.role === 'OWNER' ? 'Owner' : 'Staff',
+  ownerRole: LABELS[user.role] || 'Staff',
 });
 
 // Settings, dashboard summary and the activity feed. The farm id always comes
@@ -50,19 +52,23 @@ module.exports = function farmRoutes({ prisma, requireOwner }) {
       prisma.sale.findMany({ where: scoped(req, { date: day }) }),
       prisma.cow.count({ where: scoped(req, { status: { not: 'SOLD' } }) }),
     ]);
+    const money = can(req.user.role, 'money:view');
     const kccLitres = sales.filter((s) => s.category === 'KCC').reduce((sum, s) => sum + s.litres, 0);
     res.json({
       todayLitres: Math.round(milk.reduce((sum, m) => sum + m.litres, 0) * 10) / 10,
-      todayRevenue: sales.reduce((sum, s) => sum + s.amount, 0),
+      todayRevenue: money ? sales.reduce((sum, s) => sum + s.amount, 0) : 0,
       kccLitres,
-      kccLoss: Math.round(kccLitres * Math.max(0, f.standardRate - f.kccRate)),
+      kccLoss: money ? Math.round(kccLitres * Math.max(0, f.standardRate - f.kccRate)) : 0,
       activeCows,
       milkTarget: f.milkTarget,
     });
   });
 
   activity.get('/', async (req, res) => {
-    res.json((await prisma.activity.findMany({ where: scoped(req), orderBy: { createdAt: 'desc' }, take: 50 })).map(out.activity));
+    const rows = await prisma.activity.findMany({ where: scoped(req), orderBy: { createdAt: 'desc' }, take: 50 });
+    // Someone who cannot see money must not read amounts in the feed either.
+    const visible = can(req.user.role, 'money:view') ? rows : rows.filter((a) => !['PAYMENT', 'EXPENSE'].includes(a.type) && !/allocation recorded$/.test(a.title));
+    res.json(visible.map(out.activity));
   });
 
   return { settings, farm, activity };

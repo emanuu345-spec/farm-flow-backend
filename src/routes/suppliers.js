@@ -27,7 +27,17 @@ module.exports = function supplierRoutes({ prisma, requireOwner }) {
     res.status(201).json(out.supplier(created));
   });
 
-  router.delete('/:id', requireOwner, async (req, res) => {
+  router.patch('/:id', async (req, res) => {
+    const input = Body.partial().parse(req.body);
+    const data = { ...input };
+    if (input.status !== undefined) data.status = up(input.status);
+    if (input.notes !== undefined) data.notes = input.notes || null;
+    const { count } = await prisma.supplier.updateMany({ where: scoped(req, { id: req.params.id }), data });
+    if (!count) return res.status(404).json({ error: 'Contact not found' });
+    res.json(out.supplier(await prisma.supplier.findFirst({ where: scoped(req, { id: req.params.id }) })));
+  });
+
+  router.delete('/:id', async (req, res) => {
     const { count } = await prisma.supplier.deleteMany({ where: scoped(req, { id: req.params.id }) });
     if (!count) return res.status(404).json({ error: 'Contact not found' });
     res.status(204).end();
