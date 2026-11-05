@@ -31,7 +31,7 @@ const creditSales = [2, 9, 16].map((n, i) => ({ id: `cs${i}`, farmId: 'demo', da
 
 const db = makeDb({
   platformAdmin: [{ id: 'admin1', email: 'founder@demo.test', name: 'Founder', password: hash }],
-  farm: [{ id: 'demo', name: 'Kahawa Ridge Dairy', location: 'Kiambu', status: 'ACTIVE', milkTarget: 120, standardRate: 60, kccRate: 45, mpesaTill: '5123456', kraPin: 'A012345678Z', createdAt: at(60 * 24 * 30) }],
+  farm: [{ id: 'demo', name: 'Kahawa Ridge Dairy', location: 'Kiambu', status: 'ACTIVE', milkTarget: 120, standardRate: 60, kccRate: 45, mpesaTill: '5123456', kraPin: 'A012345678Z', smsCredits: 25, createdAt: at(60 * 24 * 30) }],
   user: [
     { id: 'u1', farmId: 'demo', role: 'OWNER', name: 'Joseph Mwangi', login: 'owner@demo.test', email: 'owner@demo.test', active: true, password: hash, createdAt: at(60 * 24 * 30) },
     { id: 'u2', farmId: 'demo', role: 'STAFF', name: 'Wanjiku Kamau', login: 'wanjiku', email: null, active: true, password: hash, createdAt: at(60 * 24 * 10) },
@@ -48,6 +48,12 @@ const db = makeDb({
     { id: 'm1', farmId: 'demo', cowId: 'c1', date: day, shift: 'MORNING', litres: 9.5, notes: null, createdAt: at(300) },
     { id: 'm2', farmId: 'demo', cowId: 'c2', date: day, shift: 'MORNING', litres: 11, notes: null, createdAt: at(290) },
   ],
+  // Health: Wanjiru is on mastitis treatment (her milk is on hold), Njeri's vaccination is due, Atieno's deworming is late.
+  healthEvent: [
+    { id: 'h1', farmId: 'demo', cowId: 'c1', date: ago(1), kind: 'TREATMENT', condition: 'Mastitis (front left)', drug: 'Mastijet Fort', dose: '1 tube per quarter', vet: 'Dr. Akinyi', cost: 1800, milkWithdrawalDays: 4, meatWithdrawalDays: 7, nextDue: dayStart(addDays(localDate(), 2)), createdAt: at(1500) },
+    { id: 'h2', farmId: 'demo', cowId: 'c2', date: ago(180), kind: 'VACCINATION', drug: 'Lumpy skin (LSD) vaccine', vet: 'Dr. Akinyi', cost: 350, nextDue: dayStart(addDays(localDate(), 4)), createdAt: at(180 * 1440) },
+    { id: 'h3', farmId: 'demo', cowId: 'c3', date: ago(100), kind: 'DEWORMING', drug: 'Albendazole 10%', cost: 200, nextDue: ago(10), createdAt: at(100 * 1440) },
+  ],
   customer: [
     { id: 'cu1', farmId: 'demo', name: 'Kanunga Primary School', kind: 'ACCOUNT', category: 'SCHOOL', phone: '0722000111', email: 'bursar@kanunga.demo', rate: 55, billingCycle: 'MONTHLY', termsDays: 14, creditLimit: 60000, autoInvoice: true, createdAt: at(60 * 24 * 40) },
     { id: 'cu2', farmId: 'demo', name: 'Mama Wanjiku', kind: 'CREDIT', category: 'LOCAL', phone: '0712345678', creditLimit: 500, autoRemind: true, language: 'sw', createdAt: at(60 * 24 * 20) },
@@ -59,7 +65,15 @@ const db = makeDb({
   activity: [{ id: 'a1', farmId: 'demo', type: 'MILK', title: 'Morning milking logged', detail: '9.5 L from Wanjiru', createdAt: at(300) }],
 });
 
-const app = createApp({ prisma: db, mailer: async (m) => console.log(`\n[DEMO EMAIL] to ${m.to}\n  subject: ${m.subject}\n`) });
+// SMS and SMS-credit top-ups are pretend in the demo: SMS are printed here, and an M-Pesa prompt
+// counts as paid a few seconds later (the app's status check settles it).
+const demoSms = async (m) => console.log(`\n[DEMO SMS] to ${m.to}\n  ${m.message}\n`);
+const demoStk = {
+  queryAfterMs: 4000,
+  push: async (p) => { console.log(`\n[DEMO M-PESA] prompt to ${p.phone} for KES ${p.amount}\n`); return { checkoutRequestId: `demo_${Date.now()}`, merchantRequestId: 'demo' }; },
+  query: async () => ({ done: true, paid: true, resultDesc: 'Demo payment' }),
+};
+const app = createApp({ prisma: db, sms: demoSms, stk: demoStk, mailer: async (m) => console.log(`\n[DEMO EMAIL] to ${m.to}\n  subject: ${m.subject}\n`) });
 const port = Number(process.env.PORT || 3001);
 
 app.listen(port, async () => {

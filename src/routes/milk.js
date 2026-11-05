@@ -5,6 +5,7 @@ const { localDate, dayStart, addDays, fromDbDate, daysBetween } = require('../li
 const { z, text, IsoDate, up, dbDate, SHIFTS } = require('../lib/validate');
 const { MilkBody } = require('../lib/schemas');
 const out = require('../lib/serialize');
+const { withheldOn } = require('../lib/health');
 
 const Body = MilkBody;
 const RANGE_DAYS = { today: 0, week: 6, month: 30, year: 364 };
@@ -74,7 +75,10 @@ module.exports = function milkRoutes({ prisma, requireOwner }) {
       include,
     });
     await logActivity(prisma, req, { type: 'milk', title: `${input.time[0].toUpperCase()}${input.time.slice(1)} milking logged`, detail: `${input.litres} L from ${cow.name}` });
-    res.status(201).json(out.milk(created));
+    // Tell the milker straight away when this cow's milk is on hold (treatment withdrawal).
+    const { holds } = await withheldOn(prisma, req, input.date, []);
+    const hold = holds.get(cow.id);
+    res.status(201).json({ ...out.milk(created), onHold: hold ? { clearOn: hold.clearOn, drug: hold.drug } : null });
   });
 
   router.patch('/entries/:id', async (req, res) => {

@@ -5,6 +5,7 @@ const { z, text, IsoDate, up, dbDate, SALE_CATEGORIES, SALE_STATUS } = require('
 const { SaleBody } = require('../lib/schemas');
 const out = require('../lib/serialize');
 const { settleCustomer } = require('../lib/ledger');
+const { withheldOn } = require('../lib/health');
 
 // customerId links the sale to a customer account (Invoices page). A "pending" sale to a
 // customer is on account: it is added to what they owe and paid off by their payments.
@@ -70,6 +71,18 @@ module.exports = function saleRoutes({ prisma, requireOwner }) {
     return null;
   }
 
+  // Selling more than the milk that is safe to sell (milked minus cows on a withdrawal period): warn.
+  async function withdrawalCheck(req, date) {
+    const day = dbDate(date);
+    const [milk, sales] = await Promise.all([prisma.milkEntry.findMany({ where: scoped(req, { date: day }) }), prisma.sale.findMany({ where: scoped(req, { date: day }) })]);
+    const { holds, withheldLitres } = await withheldOn(prisma, req, date, milk);
+    if (!withheldLitres) return null;
+    const saleable = milk.reduce((s, m) => s + m.litres, 0) - withheldLitres;
+    const allocated = sales.filter((s) => s.status !== 'INTERNAL').reduce((s, x) => s + x.litres, 0);
+    if (allocated <= saleable + 1e-9) return null;
+    return `${withheldLitres} L milked on ${date} came from ${holds.size} cow${holds.size === 1 ? '' : 's'} under treatment and must not be sold. Only ${round1(Math.max(0, saleable))} L was safe to sell.`;
+  }
+
   router.get('/', async (req, res) => {
     res.json((await prisma.sale.findMany({ where: scoped(req), orderBy: { createdAt: 'desc' } })).map(out.sale));
   });
@@ -86,9 +99,10 @@ module.exports = function saleRoutes({ prisma, requireOwner }) {
       data: withFarm(req, { ...input, date: dbDate(input.date), category: up(input.category), status: up(input.status), amount, paymentRef: input.paymentRef ? input.paymentRef.toUpperCase() : null, overrideReason: stock.reason, customerId: link.customer?.id ?? null, onAccount: Boolean(link.customer) && input.status === 'pending', invoiceId: null }),
     });
     const creditWarning = await afterCustomerChange(req, link.customer?.id);
+    const withdrawalWarning = await withdrawalCheck(req, input.date);
     await logActivity(prisma, req, { type: 'milk', title: `${input.customer} allocation recorded`, detail: `${input.litres} L · KES ${amount.toLocaleString('en-KE')}${stock.reason ? ` · over milk recorded: ${stock.reason}` : ''}` });
     const fresh = link.customer ? await prisma.sale.findFirst({ where: scoped(req, { id: created.id }) }) : created;
-    res.status(201).json({ ...out.sale(fresh), creditWarning });
+    res.status(201).json({ ...out.sale(fresh), creditWarning, withdrawalWarning });
   });
 
   router.patch('/:id', async (req, res) => {

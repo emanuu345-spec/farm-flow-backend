@@ -105,17 +105,17 @@ model Farm {
   invoicePrefix  String     @default("INV")
   invoiceSeq     Int        @default(0) // last invoice number used
   reminderDays   Int        @default(7) // gap between automatic SMS reminders to one customer
-  // The farm's OWN Africa's Talking account (the farm tops it up and pays for its SMS).
-  // The API key is encrypted (src/lib/secretBox.js) and never sent back to the browser.
-  smsUsername    String     @default("")
-  smsApiKeyEnc   String     @default("")
-  smsSenderId    String     @default("")
+  // Prepaid SMS credit: the farm buys it with M-Pesa in the app (SmsTopUp); each reminder SMS uses one.
+  // All SMS go through the platform's Africa's Talking account (AT_* env on the server).
+  smsCredits     Int        @default(0)
   createdAt      DateTime   @default(now())
 
   customers        Customer[]
+  healthEvents     HealthEvent[]
   invoices         Invoice[]
   customerPayments CustomerPayment[]
   reminders        ReminderLog[]
+  smsTopUps        SmsTopUp[]
   users            User[]
   invites          StaffInvite[]
   subscription     Subscription?
@@ -241,7 +241,8 @@ model Cow {
   notes        String?
   createdAt    DateTime  @default(now())
 
-  milkEntries MilkEntry[]
+  milkEntries  MilkEntry[]
+  healthEvents HealthEvent[]
 
   @@unique([farmId, tag]) // a tag is unique inside one farm, not across the platform
   @@unique([farmId, id]) // lets MilkEntry link to a cow of the SAME farm only
@@ -286,6 +287,56 @@ model Sale {
   @@index([farmId, date])
   @@index([farmId, customerId])
   @@index([farmId, invoiceId])
+}
+
+// A treatment, vaccination, deworming, vet visit or illness for one cow.
+// milkWithdrawalDays: milk from this cow must not be sold from `date` until date + days
+// (the drug label's withdrawal period). The cow's milk is then "on hold" and not saleable.
+model HealthEvent {
+  id                 String     @id @default(cuid())
+  farmId             String
+  farm               Farm       @relation(fields: [farmId], references: [id], onDelete: Restrict)
+  cowId              String
+  cow                Cow        @relation(fields: [farmId, cowId], references: [farmId, id], onDelete: Restrict)
+  date               DateTime   @db.Date
+  kind               HealthKind
+  condition          String? // e.g. mastitis, East Coast Fever
+  drug               String?
+  dose               String?
+  vet                String?
+  cost               Int        @default(0)
+  milkWithdrawalDays Int        @default(0)
+  meatWithdrawalDays Int        @default(0)
+  nextDue            DateTime?  @db.Date // next vaccination / deworming / follow-up
+  expenseId          String? // the vet expense recorded with it, if any
+  notes              String?
+  createdAt          DateTime   @default(now())
+
+  @@index([farmId, date])
+  @@index([farmId, cowId])
+}
+
+// A farm buying SMS credit: an M-Pesa STK push to the platform's Paybill/Till. Credits are added
+// once, when Safaricom confirms the payment (callback, or a status query if the callback is missed).
+model SmsTopUp {
+  id                String      @id @default(cuid())
+  farmId            String
+  farm              Farm        @relation(fields: [farmId], references: [id], onDelete: Restrict)
+  amount            Int // KES asked for
+  credits           Int // SMS the farm gets when it is paid
+  phone             String // 2547XXXXXXXX that got the M-Pesa prompt
+  status            TopUpStatus @default(PENDING)
+  checkoutRequestId String?     @unique
+  merchantRequestId String?
+  mpesaReceipt      String?     @unique
+  amountPaid        Int?
+  resultDesc        String?
+  requestedById     String?
+  adjustment        Boolean     @default(false) // added or removed by the platform admin, not paid
+  createdAt         DateTime    @default(now())
+  paidAt            DateTime?
+
+  @@index([farmId, createdAt])
 }
 
 // ───────────────────────── Customers, invoices and reminders ─────────────────────────
@@ -376,19 +427,20 @@ model CustomerPayment {
 
 // Every invoice email and SMS reminder, sent or not, so the farm can see who was asked and when.
 model ReminderLog {
-  id         String          @id @default(cuid())
-  farmId     String
-  farm       Farm            @relation(fields: [farmId], references: [id], onDelete: Restrict)
-  customerId String
-  customer   Customer        @relation(fields: [farmId, customerId], references: [farmId, id], onDelete: Restrict)
-  invoiceId  String?
-  channel    ReminderChannel
-  to         String
-  message    String
-  status     ReminderStatus
-  error      String?
-  automatic  Boolean         @default(false)
-  createdAt  DateTime        @default(now())
+  id          String          @id @default(cuid())
+  farmId      String
+  farm        Farm            @relation(fields: [farmId], references: [id], onDelete: Restrict)
+  customerId  String
+  customer    Customer        @relation(fields: [farmId, customerId], references: [farmId, id], onDelete: Restrict)
+  invoiceId   String?
+  channel     ReminderChannel
+  to          String
+  message     String
+  status      ReminderStatus
+  error       String?
+  automatic   Boolean         @default(false)
+  creditsUsed Int             @default(0) // SMS credits taken for this message
+  createdAt   DateTime        @default(now())
 
   @@index([farmId, createdAt])
   @@index([farmId, customerId])
@@ -567,6 +619,21 @@ enum ActivityType {
   EXPENSE
   HERD
   IMPORT
+}
+
+enum HealthKind {
+  TREATMENT
+  VACCINATION
+  DEWORMING
+  VET_VISIT
+  ILLNESS
+  OTHER
+}
+
+enum TopUpStatus {
+  PENDING
+  PAID
+  FAILED
 }
 
 enum CustomerKind {

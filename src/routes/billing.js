@@ -6,8 +6,9 @@ const { localDate, fromDbDate } = require('../lib/dates');
 const { can } = require('../lib/permissions');
 const { logActivity } = require('../lib/activity');
 const { loadLedgers, settleCustomer } = require('../lib/ledger');
-const { kenyanPhone, credentialsFor, smsBalance } = require('../lib/sms');
-const { seal, open } = require('../lib/secretBox');
+const { kenyanPhone, isSmsConfigured } = require('../lib/sms');
+const { price: smsPrice, packs: smsPacks, limits: smsLimits, creditsFor, settleTopUp, topUpOut, LOW_CREDIT } = require('../lib/smsCredits');
+const { readCallback } = require('../lib/daraja');
 const { BillingError, createInvoice, emailInvoice, remindCustomer, runBilling, kes } = require('../lib/billing');
 const out = require('../lib/serialize');
 
@@ -108,7 +109,7 @@ const sameSecret = (a, b) => {
   return x.length === y.length && crypto.timingSafeEqual(x, y);
 };
 
-function billingRoutes({ prisma, requireOwner, mailer, sms }) {
+function billingRoutes({ prisma, requireOwner, mailer, sms, stk }) {
   const router = express.Router();
 
   // Routes throw BillingError for problems the farmer can fix; send its message as is.
@@ -150,41 +151,61 @@ function billingRoutes({ prisma, requireOwner, mailer, sms }) {
     res.json(settingsOut(await prisma.farm.update({ where: { id: req.farmId }, data: input })));
   }));
 
-  // The farm's own Africa's Talking account: the farm tops it up and pays for its own SMS.
-  const smsOut = (f) => {
-    const creds = credentialsFor(f);
-    const key = f.smsUsername ? open(f.smsApiKeyEnc) : null;
-    return { connected: Boolean(f.smsUsername && key), username: f.smsUsername || '', senderId: f.smsSenderId || '', keyHint: key ? `••••${key.slice(-4)}` : '', source: creds?.source || 'none', sandbox: f.smsUsername === 'sandbox', topUpUrl: 'https://account.africastalking.com' };
+  // ── Prepaid SMS credit ──
+  // Every SMS goes through the platform's Africa's Talking account. The farm buys credit here with an
+  // M-Pesa prompt on its phone; Safaricom's confirmation adds the credit with nobody at the platform involved.
+  const smsOut = async (req) => {
+    const [farm, topUps, used] = await Promise.all([
+      prisma.farm.findUnique({ where: { id: req.farmId } }),
+      prisma.smsTopUp.findMany({ where: scoped(req), orderBy: { createdAt: 'desc' }, take: 20 }),
+      prisma.reminderLog.findMany({ where: scoped(req, { channel: 'SMS', status: 'SENT', createdAt: { gte: new Date(Date.now() - 30 * 86_400_000) } }) }),
+    ]);
+    return {
+      credits: farm.smsCredits ?? 0, low: (farm.smsCredits ?? 0) < LOW_CREDIT, pricePerSms: smsPrice(), packs: smsPacks(), limits: smsLimits(),
+      sendingEnabled: isSmsConfigured() || Boolean(sms), topUpEnabled: Boolean(stk), usedLast30Days: used.reduce((n, r) => n + (r.creditsUsed || 1), 0),
+      topUps: topUps.map(topUpOut),
+    };
   };
 
-  router.get('/sms', requireOwner, handle(async (req, res) => {
-    res.json(smsOut(await prisma.farm.findUnique({ where: { id: req.farmId } })));
-  }));
+  router.get('/sms', handle(async (req, res) => res.json(await smsOut(req))));
 
-  router.put('/sms', requireOwner, handle(async (req, res) => {
-    const input = z.object({ username: z.string().trim().regex(/^[A-Za-z0-9_.-]{2,60}$/, "Use the username of your Africa's Talking app"), apiKey: z.string().trim().min(20).max(200).optional(), senderId: z.string().trim().max(11).regex(/^[A-Za-z0-9 ]*$/, 'Sender IDs are letters and numbers, up to 11').default('') }).parse(req.body);
-    const farm = await prisma.farm.findUnique({ where: { id: req.farmId } });
-    if (!input.apiKey && !(farm.smsUsername && open(farm.smsApiKeyEnc))) throw new BillingError(400, "Paste the API key from your Africa's Talking account.");
-    const data = { smsUsername: input.username, smsSenderId: input.senderId };
-    if (input.apiKey) data.smsApiKeyEnc = seal(input.apiKey);
-    const updated = await prisma.farm.update({ where: { id: req.farmId }, data });
-    await logActivity(prisma, req, { type: 'payment', title: 'SMS account connected', detail: `Africa's Talking · ${input.username}` });
-    res.json(smsOut(updated));
-  }));
-
-  router.delete('/sms', requireOwner, handle(async (req, res) => {
-    res.json(smsOut(await prisma.farm.update({ where: { id: req.farmId }, data: { smsUsername: '', smsApiKeyEnc: '', smsSenderId: '' } })));
-  }));
-
-  // Asks Africa's Talking for the account balance (also proves the username and key work).
-  router.get('/sms/balance', requireOwner, handle(async (req, res) => {
-    const creds = credentialsFor(await prisma.farm.findUnique({ where: { id: req.farmId } }));
-    if (!creds || creds.source !== 'farm') throw new BillingError(409, "Connect your Africa's Talking account first.");
+  // Sends the M-Pesa prompt to the phone that will pay. Credits arrive when Safaricom confirms.
+  router.post('/sms/topup', handle(async (req, res) => {
+    needMoney(req);
+    const { min, max } = smsLimits();
+    const input = z.object({ amount: z.number().int().min(min, `The smallest top-up is KES ${min}`).max(max, `The largest top-up is KES ${max}`), phone: text(20) }).parse(req.body);
+    const phone = kenyanPhone(input.phone);
+    if (!phone) throw new BillingError(400, 'Enter the M-Pesa number that will pay, e.g. 0712 345 678.');
+    if (!stk) throw new BillingError(503, 'Buying SMS credit is not switched on yet. Please try again later.');
+    const credits = creditsFor(input.amount);
+    if (credits < 1) throw new BillingError(400, 'That amount is too small for one SMS.');
+    const recent = await prisma.smsTopUp.findMany({ where: scoped(req, { status: 'PENDING', createdAt: { gte: new Date(Date.now() - 90_000) } }) });
+    if (recent.length) throw new BillingError(409, 'An M-Pesa prompt was just sent. Check your phone, or wait a minute and try again.', { topUpId: recent[0].id });
+    const topUp = await prisma.smsTopUp.create({ data: withFarm(req, { amount: input.amount, credits, phone: phone.slice(1), status: 'PENDING', requestedById: req.user.id, adjustment: false }) });
     try {
-      res.json({ balance: await smsBalance(creds) });
+      const sent = await stk.push({ phone: phone.slice(1), amount: input.amount, reference: 'FARMFLOWSMS', description: 'SMS credit' });
+      await prisma.smsTopUp.updateMany({ where: scoped(req, { id: topUp.id }), data: { checkoutRequestId: sent.checkoutRequestId, merchantRequestId: sent.merchantRequestId } });
     } catch (err) {
-      throw new BillingError(502, err.message);
+      await prisma.smsTopUp.updateMany({ where: scoped(req, { id: topUp.id }), data: { status: 'FAILED', resultDesc: String(err.message).slice(0, 200) } });
+      throw new BillingError(502, 'M-Pesa could not send the prompt right now. Check the number and try again.');
     }
+    res.status(201).json({ topUp: topUpOut(await prisma.smsTopUp.findFirst({ where: scoped(req, { id: topUp.id }) })), message: `Check ${phone} and enter your M-Pesa PIN to pay KES ${input.amount} for ${credits} SMS.` });
+  }));
+
+  // The app polls this after the prompt. If Safaricom's callback has not arrived after 20 seconds,
+  // it asks M-Pesa directly, so credit is never lost to a missed callback.
+  router.get('/sms/topups/:id', handle(async (req, res) => {
+    let topUp = await prisma.smsTopUp.findFirst({ where: scoped(req, { id: req.params.id }) });
+    if (!topUp) throw new BillingError(404, 'Top-up not found');
+    if (topUp.status === 'PENDING' && topUp.checkoutRequestId && stk && Date.now() - new Date(topUp.createdAt).getTime() > (stk.queryAfterMs ?? 20_000)) {
+      try {
+        const result = await stk.query(topUp.checkoutRequestId);
+        if (result.done) await settleTopUp(prisma, topUp, { paid: result.paid, resultDesc: result.resultDesc });
+      } catch { /* M-Pesa busy: the next poll asks again */ }
+      topUp = await prisma.smsTopUp.findFirst({ where: scoped(req, { id: topUp.id }) });
+    }
+    const farm = await prisma.farm.findUnique({ where: { id: req.farmId } });
+    res.json({ topUp: topUpOut(topUp), credits: farm.smsCredits });
   }));
 
   router.get('/customers', handle(async (req, res) => {
@@ -433,4 +454,23 @@ function billingCronRoutes({ prisma, mailer, sms }) {
   return router;
 }
 
-module.exports = { billingRoutes, billingCronRoutes };
+// Public: Safaricom's STK push result for an SMS credit top-up. Guarded by the secret in the path,
+// and it only ever settles a top-up this API created (matched by CheckoutRequestID).
+function smsTopUpCallbackRoutes({ prisma }) {
+  const router = express.Router();
+  router.post('/callback/:secret', async (req, res) => {
+    const expected = process.env.SMS_TOPUP_CALLBACK_SECRET;
+    if (!expected || expected.length < 24 || !sameSecret(req.params.secret, expected)) return res.status(404).json({ error: 'Not found' });
+    const result = readCallback(req.body);
+    if (result) {
+      const topUp = await prisma.smsTopUp.findFirst({ where: { checkoutRequestId: result.checkoutRequestId } });
+      if (topUp) await settleTopUp(prisma, topUp, result);
+      else console.error('SMS top-up callback for an unknown request', result.checkoutRequestId);
+    }
+    // Always acknowledge, so Safaricom stops retrying.
+    res.json({ ResultCode: 0, ResultDesc: 'Accepted' });
+  });
+  return router;
+}
+
+module.exports = { billingRoutes, billingCronRoutes, smsTopUpCallbackRoutes };

@@ -3,7 +3,8 @@
 const { scoped, withFarm } = require('./tenant');
 const { localDate, dayStart, fromDbDate, addDays } = require('./dates');
 const { loadLedgers, settleCustomer, addDaysIso } = require('./ledger');
-const { kenyanPhone, senderFor } = require('./sms');
+const { kenyanPhone, senderFor, smsParts } = require('./sms');
+const { spendCredits, refundCredits, LOW_CREDIT } = require('./smsCredits');
 const { logActivity } = require('./activity');
 
 class BillingError extends Error {
@@ -146,19 +147,30 @@ async function remindCustomer(prisma, req, { customer, sms, automatic = false, f
     await logReminder(prisma, req, { ...base, status: 'SKIPPED', error: 'No valid Kenyan phone number' });
     throw new BillingError(400, `Add a valid phone number for ${customer.name} (e.g. 0712 345 678).`);
   }
-  const send = senderFor(farm, sms);
+  const send = senderFor(sms);
   if (!send) {
-    const log = await logReminder(prisma, req, { ...base, status: 'SIMULATED', error: 'No SMS account connected' });
-    return { delivered: false, simulated: true, to: phone, text: message, logId: log.id, message: "No SMS account is connected yet, so nothing was sent. Connect your Africa's Talking account under SMS settings. The message is saved in the history." };
+    const log = await logReminder(prisma, req, { ...base, status: 'SIMULATED', error: 'SMS sending is not switched on yet' });
+    return { delivered: false, simulated: true, to: phone, text: message, logId: log.id, message: 'SMS sending is not switched on yet, so nothing was sent and no credit was used. The message is saved in the history.' };
+  }
+  // Prepaid: the farm's SMS credit pays for it. Taken before sending, given back if the send fails.
+  const parts = smsParts(message);
+  if (!(await spendCredits(prisma, req.farmId, parts))) {
+    await logReminder(prisma, req, { ...base, status: 'SKIPPED', error: 'No SMS credit left' });
+    throw new BillingError(402, 'Your SMS credit is finished. Top up SMS credit with M-Pesa to keep sending reminders.', { code: 'NO_SMS_CREDIT' });
   }
   try {
     await send({ to: phone, message });
   } catch (err) {
+    await refundCredits(prisma, req.farmId, parts);
     await logReminder(prisma, req, { ...base, status: 'FAILED', error: String(err.message).slice(0, 300) });
-    throw new BillingError(502, /balance/i.test(err.message) ? err.message : 'The SMS could not be sent. Try again later.');
+    throw new BillingError(502, 'The SMS could not be sent and no credit was used. Try again later.');
   }
-  const log = await logReminder(prisma, req, { ...base, status: 'SENT' });
-  return { delivered: true, simulated: false, to: phone, text: message, logId: log.id, message: `Reminder sent to ${phone}.` };
+  const log = await logReminder(prisma, req, { ...base, status: 'SENT', creditsUsed: parts });
+  const left = (await prisma.farm.findUnique({ where: { id: req.farmId } })).smsCredits;
+  if (left < LOW_CREDIT && left + parts >= LOW_CREDIT) {
+    await logActivity(prisma, req, { type: 'payment', title: 'SMS credit running low', detail: `${left} SMS left. Top up under Invoices → Settings.` });
+  }
+  return { delivered: true, simulated: false, to: phone, text: message, logId: log.id, creditsLeft: left, message: `Reminder sent to ${phone}. ${left} SMS credit left.` };
 }
 
 // The billing period that ended most recently: last Monday-Sunday week, or last calendar month.
@@ -178,7 +190,7 @@ function lastPeriod(cycle, today) {
 // and SMS credit customers with overdue milk who were not reminded in the last `reminderDays`.
 async function runBilling({ prisma, farmId, mailer, sms, today = localDate() }) {
   const req = { farmId };
-  const summary = { invoices: 0, emailed: 0, reminders: 0, simulated: 0, skipped: 0, errors: [] };
+  const summary = { invoices: 0, emailed: 0, reminders: 0, simulated: 0, skipped: 0, noCredit: false, errors: [] };
   const farm = await prisma.farm.findUnique({ where: { id: farmId } });
   if (!farm || farm.status !== 'ACTIVE') return summary;
   const customers = await prisma.customer.findMany({ where: scoped(req, { active: true }) });
@@ -208,6 +220,8 @@ async function runBilling({ prisma, farmId, mailer, sms, today = localDate() }) 
       const result = await remindCustomer(prisma, req, { customer, sms, automatic: true, farm });
       if (result.delivered) summary.reminders += 1; else summary.simulated += 1;
     } catch (err) {
+      // Out of SMS credit: stop for today rather than log a failure for every customer.
+      if (err instanceof BillingError && err.extra?.code === 'NO_SMS_CREDIT') { summary.noCredit = true; break; }
       if (err instanceof BillingError) summary.skipped += 1; else summary.errors.push(`${customer.name}: ${err.message}`);
     }
   }

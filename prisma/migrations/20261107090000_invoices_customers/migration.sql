@@ -1,4 +1,7 @@
 -- CreateEnum
+CREATE TYPE "TopUpStatus" AS ENUM ('PENDING', 'PAID', 'FAILED');
+
+-- CreateEnum
 CREATE TYPE "CustomerKind" AS ENUM ('ACCOUNT', 'CREDIT');
 
 -- CreateEnum
@@ -24,14 +27,33 @@ ADD COLUMN     "mpesaPaybill" TEXT NOT NULL DEFAULT '',
 ADD COLUMN     "mpesaTill" TEXT NOT NULL DEFAULT '',
 ADD COLUMN     "paybillAccount" TEXT NOT NULL DEFAULT '',
 ADD COLUMN     "reminderDays" INTEGER NOT NULL DEFAULT 7,
-ADD COLUMN     "smsApiKeyEnc" TEXT NOT NULL DEFAULT '',
-ADD COLUMN     "smsSenderId" TEXT NOT NULL DEFAULT '',
-ADD COLUMN     "smsUsername" TEXT NOT NULL DEFAULT '';
+ADD COLUMN     "smsCredits" INTEGER NOT NULL DEFAULT 0;
 
 -- AlterTable
 ALTER TABLE "Sale" ADD COLUMN     "customerId" TEXT,
 ADD COLUMN     "invoiceId" TEXT,
 ADD COLUMN     "onAccount" BOOLEAN NOT NULL DEFAULT false;
+
+-- CreateTable
+CREATE TABLE "SmsTopUp" (
+    "id" TEXT NOT NULL,
+    "farmId" TEXT NOT NULL,
+    "amount" INTEGER NOT NULL,
+    "credits" INTEGER NOT NULL,
+    "phone" TEXT NOT NULL,
+    "status" "TopUpStatus" NOT NULL DEFAULT 'PENDING',
+    "checkoutRequestId" TEXT,
+    "merchantRequestId" TEXT,
+    "mpesaReceipt" TEXT,
+    "amountPaid" INTEGER,
+    "resultDesc" TEXT,
+    "requestedById" TEXT,
+    "adjustment" BOOLEAN NOT NULL DEFAULT false,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "paidAt" TIMESTAMP(3),
+
+    CONSTRAINT "SmsTopUp_pkey" PRIMARY KEY ("id")
+);
 
 -- CreateTable
 CREATE TABLE "Customer" (
@@ -107,10 +129,20 @@ CREATE TABLE "ReminderLog" (
     "status" "ReminderStatus" NOT NULL,
     "error" TEXT,
     "automatic" BOOLEAN NOT NULL DEFAULT false,
+    "creditsUsed" INTEGER NOT NULL DEFAULT 0,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     CONSTRAINT "ReminderLog_pkey" PRIMARY KEY ("id")
 );
+
+-- CreateIndex
+CREATE UNIQUE INDEX "SmsTopUp_checkoutRequestId_key" ON "SmsTopUp"("checkoutRequestId");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "SmsTopUp_mpesaReceipt_key" ON "SmsTopUp"("mpesaReceipt");
+
+-- CreateIndex
+CREATE INDEX "SmsTopUp_farmId_createdAt_idx" ON "SmsTopUp"("farmId", "createdAt");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "Customer_farmId_name_key" ON "Customer"("farmId", "name");
@@ -150,6 +182,9 @@ ALTER TABLE "Sale" ADD CONSTRAINT "Sale_farmId_customerId_fkey" FOREIGN KEY ("fa
 
 -- AddForeignKey
 ALTER TABLE "Sale" ADD CONSTRAINT "Sale_farmId_invoiceId_fkey" FOREIGN KEY ("farmId", "invoiceId") REFERENCES "Invoice"("farmId", "id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "SmsTopUp" ADD CONSTRAINT "SmsTopUp_farmId_fkey" FOREIGN KEY ("farmId") REFERENCES "Farm"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "Customer" ADD CONSTRAINT "Customer_farmId_fkey" FOREIGN KEY ("farmId") REFERENCES "Farm"("id") ON DELETE RESTRICT ON UPDATE CASCADE;

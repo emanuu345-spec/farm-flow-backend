@@ -4,6 +4,7 @@ const { localDate, dayStart, addDays } = require('../lib/dates');
 const { z, text } = require('../lib/validate');
 const out = require('../lib/serialize');
 const { can, LABELS } = require('../lib/permissions');
+const { withheldOn } = require('../lib/health');
 
 const SettingsBody = z.object({
   farmName: text(80).min(1),
@@ -60,9 +61,14 @@ module.exports = function farmRoutes({ prisma, requireOwner }) {
     const kccLitres = sales.filter((s) => s.category === 'KCC').reduce((sum, s) => sum + s.litres, 0);
     const milked = Math.round(milk.reduce((sum, m) => sum + m.litres, 0) * 10) / 10;
     const sold = Math.round(sales.reduce((sum, s) => sum + s.litres, 0) * 10) / 10;
+    // Milk from cows under a treatment withdrawal period is recorded but must not be sold.
+    const { holds, withheldLitres } = await withheldOn(prisma, req, today, milk);
     res.json({
       soldLitres: sold,
       remainingLitres: Math.max(0, Math.round((milked - sold) * 10) / 10),
+      withheldLitres,
+      saleableLitres: Math.round((milked - withheldLitres) * 10) / 10,
+      cowsOnHold: holds.size,
       todayLitres: Math.round(milk.reduce((sum, m) => sum + m.litres, 0) * 10) / 10,
       todayRevenue: money ? sales.reduce((sum, s) => sum + s.amount, 0) : 0,
       yesterdayRevenue: money ? yesterdaySales.reduce((sum, s) => sum + s.amount, 0) : 0,

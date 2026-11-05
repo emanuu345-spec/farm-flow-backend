@@ -9,7 +9,8 @@
 //   MANAGER     runs the farm day to day: all records, deletes, confirms payments.
 //               Cannot change settings, the team, or import/export.
 //   STAFF       general farm hand: records milk, herd, sales, costs and contacts. No deletes.
-//   MILKER      parlour worker: records milk and sees the herd list. Sees no money at all.
+//   MILKER      parlour worker: records milk, sees the herd and health records (which cows' milk is
+//               on hold). Sees no money at all.
 //   ACCOUNTANT  money side: sales, costs, contacts, payments (can confirm). Milk and herd are read-only.
 //   VIEWER      read-only on everything, e.g. a co-owner, vet, or bank officer.
 
@@ -17,7 +18,7 @@ const ROLES = ['OWNER', 'MANAGER', 'STAFF', 'MILKER', 'ACCOUNTANT', 'VIEWER'];
 // Roles an owner can hand out (there is exactly one OWNER per farm).
 const INVITABLE_ROLES = ROLES.filter((r) => r !== 'OWNER');
 
-const RESOURCES = ['milk', 'herd', 'sales', 'expenses', 'contacts'];
+const RESOURCES = ['milk', 'herd', 'health', 'sales', 'expenses', 'contacts'];
 const rw = (...r) => r.flatMap((x) => [`${x}:view`, `${x}:write`]);
 const view = (...r) => r.map((x) => `${x}:view`);
 const del = (...r) => r.map((x) => `${x}:delete`);
@@ -26,8 +27,8 @@ const MATRIX = {
   OWNER: ['*'],
   MANAGER: [...rw(...RESOURCES), ...del(...RESOURCES), 'payments:view', 'payments:confirm', 'money:view'],
   STAFF: [...rw(...RESOURCES), 'payments:view', 'money:view'],
-  MILKER: [...rw('milk'), ...view('herd')],
-  ACCOUNTANT: [...rw('sales', 'expenses', 'contacts'), ...view('milk', 'herd'), 'payments:view', 'payments:confirm', 'money:view'],
+  MILKER: [...rw('milk'), ...view('herd', 'health')],
+  ACCOUNTANT: [...rw('sales', 'expenses', 'contacts'), ...view('milk', 'herd', 'health'), 'payments:view', 'payments:confirm', 'money:view'],
   VIEWER: [...view(...RESOURCES), 'payments:view', 'money:view'],
 };
 

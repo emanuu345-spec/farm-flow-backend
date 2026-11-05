@@ -1,6 +1,7 @@
 // Customer accounts, invoices, payments, emails and SMS reminders.
 process.env.JWT_SECRET = 'x'.repeat(48);
 process.env.BILLING_CRON_SECRET = 'c'.repeat(32);
+process.env.SMS_TOPUP_CALLBACK_SECRET = 's'.repeat(32);
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -15,9 +16,10 @@ const today = localDate();
 const user = (id, farmId, role) => ({ id, farmId, role, name: id, login: id, email: null, active: true, password: 'x', createdAt: new Date() });
 const db = makeDb({
   farm: [
-    { id: 'A', name: 'Kahawa Ridge', location: 'Kiambu', status: 'ACTIVE', milkTarget: 0, standardRate: 60, kccRate: 45, mpesaTill: '123456' },
+    { id: 'A', name: 'Kahawa Ridge', location: 'Kiambu', status: 'ACTIVE', milkTarget: 0, standardRate: 60, kccRate: 45, mpesaTill: '123456', smsCredits: 1 },
     { id: 'B', name: 'Farm B', location: '', status: 'ACTIVE', milkTarget: 0, standardRate: 60, kccRate: 45 },
   ],
+  platformAdmin: [{ id: 'admin1', email: 'f@x.test', name: 'Founder', password: 'x' }],
   user: [user('owner', 'A', 'OWNER'), user('staff', 'A', 'STAFF'), user('milker', 'A', 'MILKER'), user('ownerB', 'B', 'OWNER')],
   cow: [{ id: 'c1', farmId: 'A', tag: 'T1', name: 'Daisy', type: 'MILKING', status: 'ACTIVE', createdAt: new Date() }],
   milkEntry: [-40, -10, -2, 0].map((d, i) => ({ id: `m${i}`, farmId: 'A', cowId: 'c1', date: dayStart(addDays(today, d)), shift: 'MORNING', litres: 100, createdAt: new Date() })),
@@ -25,9 +27,14 @@ const db = makeDb({
 
 const mails = [];
 const texts = [];
+const pushes = [];
+let pushCount = 0;
+// A stand-in for M-Pesa STK push: records the prompt; a status query says it was paid.
+// queryAfterMs: ask at once (the fake DB stamps new rows a few ms in the future).
+const stk = { queryAfterMs: -60_000, push: async (p) => { pushes.push(p); pushCount += 1; return { checkoutRequestId: `ws_${pushCount}`, merchantRequestId: 'm' }; }, query: async () => ({ done: true, paid: true, resultDesc: 'Paid' }) };
 let server; let base;
 test.before(async () => {
-  server = createApp({ prisma: db, mailer: async (m) => mails.push(m), sms: async (m) => texts.push(m) }).listen(0);
+  server = createApp({ prisma: db, mailer: async (m) => mails.push(m), sms: async (m) => texts.push(m), stk }).listen(0);
   await new Promise((r) => server.once('listening', r));
   base = `http://127.0.0.1:${server.address().port}`;
 });
@@ -199,19 +206,56 @@ test('the daily run invoices account customers and reminds overdue credit custom
   assert.ok(aging.totals.owed >= 1320);
 });
 
-test('each farm connects its own SMS account; the key is encrypted and never sent back', async () => {
-  const { credentialsFor } = require('../src/lib/sms');
-  assert.equal((await call('PUT', '/api/billing/sms', { username: 'kahawaridge', apiKey: 'atsk_' + 'k'.repeat(40) + 'WXYZ' }, 'staff')).status, 403);
-  assert.equal((await call('PUT', '/api/billing/sms', { username: 'kahawaridge' })).status, 400, 'a key is needed the first time');
-  const saved = await call('PUT', '/api/billing/sms', { username: 'kahawaridge', apiKey: 'atsk_' + 'k'.repeat(40) + 'WXYZ', senderId: 'KAHAWA' });
-  assert.equal(saved.status, 200);
-  assert.equal(saved.body.connected, true);
-  assert.equal(saved.body.keyHint, '••••WXYZ');
-  assert.ok(!JSON.stringify(saved.body).includes('kkkk'), 'the key is not returned');
-  const row = db._tables.farm.find((f) => f.id === 'A');
-  assert.ok(row.smsApiKeyEnc.startsWith('v1.') && !row.smsApiKeyEnc.includes('kkkk'), 'stored encrypted');
-  assert.equal(credentialsFor(row).apiKey, 'atsk_' + 'k'.repeat(40) + 'WXYZ');
-  assert.equal(credentialsFor(db._tables.farm.find((f) => f.id === 'B')), null, 'another farm has no account and the platform does not pay');
-  assert.equal((await call('PUT', '/api/billing/sms', { username: 'kahawaridge', senderId: 'FARM' })).body.keyHint, '••••WXYZ', 'key kept when only the sender changes');
-  assert.equal((await call('DELETE', '/api/billing/sms')).body.connected, false);
+test('prepaid SMS credit: an M-Pesa top-up adds credit once, and each SMS uses one', async () => {
+  const { signAdminToken } = require('../src/lib/tokens');
+  // Credit is finished (the seed had 1, the reminder test used it).
+  assert.equal((await call('GET', '/api/billing/sms')).body.credits, 0);
+  const out = await call('POST', `/api/billing/customers/${mama.id}/remind`);
+  assert.equal(out.status, 402);
+  assert.equal(out.body.code, 'NO_SMS_CREDIT');
+
+  assert.equal((await call('POST', '/api/billing/sms/topup', { amount: 100, phone: '0712345678' }, 'staff')).status, 403, 'farm hands cannot buy credit');
+  assert.equal((await call('POST', '/api/billing/sms/topup', { amount: 10, phone: '0712345678' })).status, 400, 'below the minimum');
+  const started = await call('POST', '/api/billing/sms/topup', { amount: 100, phone: '0712 345 678' });
+  assert.equal(started.status, 201);
+  assert.equal(started.body.topUp.status, 'pending');
+  assert.equal(started.body.topUp.credits, 100);
+  assert.equal(pushes.at(-1).phone, '254712345678');
+  assert.equal((await call('POST', '/api/billing/sms/topup', { amount: 100, phone: '0712345678' })).status, 409, 'no second prompt while one is waiting');
+  assert.equal((await call('GET', '/api/billing/sms')).body.credits, 0, 'nothing until Safaricom confirms');
+
+  const callback = (id, ok = true) => ({ Body: { stkCallback: { MerchantRequestID: 'm', CheckoutRequestID: id, ResultCode: ok ? 0 : 1032, ResultDesc: ok ? 'The service request is processed successfully.' : 'Request cancelled by user', CallbackMetadata: ok ? { Item: [{ Name: 'Amount', Value: 100 }, { Name: 'MpesaReceiptNumber', Value: 'TKA1B2C3D4' }, { Name: 'PhoneNumber', Value: 254712345678 }] } : undefined } } });
+  const post = (secret, body) => fetch(`${base}/api/sms-topup/callback/${secret}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  assert.equal((await post('wrong-secret', callback('ws_1'))).status, 404);
+  assert.equal((await post('s'.repeat(32), callback('ws_1'))).status, 200);
+  assert.equal((await post('s'.repeat(32), callback('ws_1'))).status, 200, 'Safaricom retries are acknowledged');
+  const after = (await call('GET', '/api/billing/sms')).body;
+  assert.equal(after.credits, 100, 'credited exactly once');
+  assert.equal(after.topUps[0].receipt, 'TKA1B2C3D4');
+
+  // A cancelled prompt adds nothing.
+  const cancelled = (await call('POST', '/api/billing/sms/topup', { amount: 250, phone: '0712345678' })).body.topUp;
+  await post('s'.repeat(32), callback('ws_2', false));
+  assert.equal((await call('GET', `/api/billing/sms/topups/${cancelled.id}`)).body.topUp.status, 'failed');
+
+  // A missed callback: the app's status check asks M-Pesa and settles it.
+  const missed = (await call('POST', '/api/billing/sms/topup', { amount: 50, phone: '0712345678' })).body.topUp;
+  const status = (await call('GET', `/api/billing/sms/topups/${missed.id}`)).body;
+  assert.equal(status.topUp.status, 'paid');
+  assert.equal(status.credits, 150);
+
+  const sent = await call('POST', `/api/billing/customers/${mama.id}/remind`);
+  assert.equal(sent.status, 200);
+  assert.equal(sent.body.creditsLeft, 149);
+  assert.equal((await call('GET', `/api/billing/sms/topups/${missed.id}`, null, 'ownerB')).status, 404, 'another farm cannot read this top-up');
+  assert.equal((await call('GET', '/api/billing/sms', null, 'ownerB')).body.credits, 0, 'credit belongs to one farm');
+
+  // The founder sees the totals and can give credit by hand (audited).
+  const admin = { Authorization: `Bearer ${signAdminToken({ id: 'admin1' })}`, 'Content-Type': 'application/json' };
+  const summary = await (await fetch(`${base}/api/platform/sms`, { headers: admin })).json();
+  assert.equal(summary.moneyIn, 150);
+  assert.equal(summary.creditsHeldByFarms, 149);
+  const gift = await fetch(`${base}/api/platform/sms/farms/B/credits`, { method: 'POST', headers: admin, body: JSON.stringify({ credits: 20, reason: 'Welcome credit' }) });
+  assert.equal((await gift.json()).credits, 20);
+  assert.ok([401, 403].includes((await call('GET', '/api/platform/sms')).status), 'farm users cannot open it');
 });
