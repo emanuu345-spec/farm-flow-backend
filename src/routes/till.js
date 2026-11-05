@@ -3,6 +3,7 @@ const rateLimit = require('express-rate-limit');
 const crypto = require('node:crypto');
 const { scoped, withFarm } = require('../lib/tenant');
 const { logActivity } = require('../lib/activity');
+const { autoMatchByPhone } = require('../lib/matching');
 const { z, text } = require('../lib/validate');
 
 // Each farm has its OWN Till and its OWN secret callback URL. A payment is booked to
@@ -140,10 +141,12 @@ function publicRoutes({ prisma, callbackLimit = 600, probeLimit = 30 }) {
     const litres = matched ? sale.litres : farm.standardRate > 0 ? Math.round((amount / farm.standardRate) * 10) / 10 : 0;
 
     try {
-      await prisma.mpesaPayment.create({
+      const created = await prisma.mpesaPayment.create({
         data: withFarm(ctx, { transactionId, amount, phone: input.MSISDN || '', customer, litres, status: matched ? 'MATCHED' : 'REVIEW', receivedAt: darajaTime(input.TransTime) }),
       });
       await logActivity(prisma, ctx, { type: 'payment', title: matched ? 'Payment matched' : 'Payment needs review', detail: `${customer} · KES ${amount.toLocaleString('en-KE')}` });
+      // A payer whose full phone number belongs to exactly one customer account is linked at once.
+      if (!matched) await autoMatchByPhone(prisma, ctx, created).catch((err) => console.error('Phone match failed', err));
     } catch (err) {
       // Safaricom retries callbacks. A repeat of the same code is acknowledged, never duplicated.
       if (!(err && err.code === 'P2002')) throw err;

@@ -45,6 +45,8 @@ const CustomerBody = z.object({
   language: z.enum(['en', 'sw']).default('en'),
   active: z.boolean().default(true),
   notes: text(500).nullable().optional(),
+  // Other numbers that pay for this customer, e.g. a parent: ["0712345678"]
+  payerPhones: z.array(text(20)).max(10).optional(),
 });
 
 const SettingsBody = z.object({
@@ -63,6 +65,7 @@ const PaymentBody = z.object({
   method: z.enum(['mpesa', 'cash', 'bank', 'other']),
   reference: text(60).optional(),
   mpesaPaymentId: text(40).optional(),
+  rememberPayer: z.boolean().optional(),
   paidOn: IsoDate.optional(),
   note: text(300).optional(),
 });
@@ -71,6 +74,7 @@ const customerOut = (c, ledger) => ({
   id: c.id, name: c.name, kind: low(c.kind), category: low(c.category), phone: c.phone, email: c.email, rate: c.rate ?? null,
   billingCycle: low(c.billingCycle), termsDays: c.termsDays, creditLimit: c.creditLimit ?? null, autoInvoice: c.autoInvoice,
   autoRemind: c.autoRemind, smsOptOut: c.smsOptOut, language: c.language, active: c.active, notes: c.notes ?? null,
+  payerPhones: String(c.payerPhones || '').split(',').filter(Boolean).map((d) => `0${d}`),
   ...(ledger ? {
     balance: ledger.balance, owed: ledger.owed, credit: ledger.credit, overdue: ledger.overdue, unbilled: ledger.unbilled,
     oldestUnpaid: ledger.oldestUnpaid, aging: ledger.aging, overLimit: c.creditLimit != null && ledger.balance > c.creditLimit,
@@ -217,6 +221,7 @@ function billingRoutes({ prisma, requireOwner, mailer, sms, stk }) {
   const customerData = (input) => ({
     ...input, kind: up(input.kind), category: up(input.category), billingCycle: up(input.billingCycle),
     rate: input.rate ?? null, creditLimit: input.creditLimit ?? null, notes: input.notes || null,
+    payerPhones: (input.payerPhones || []).filter((p) => kenyanPhone(p)).map((p) => kenyanPhone(p).slice(-9)).join(','),
   });
 
   router.post('/customers', handle(async (req, res) => {
@@ -233,6 +238,11 @@ function billingRoutes({ prisma, requireOwner, mailer, sms, stk }) {
     if (input.phone && !kenyanPhone(input.phone)) throw new BillingError(400, 'That phone number does not look Kenyan. Use a number like 0712 345 678.');
     const data = {};
     // Only fields the request actually sent: the schema's defaults must not overwrite the rest.
+    if (input.payerPhones) {
+      const bad = input.payerPhones.find((p) => !kenyanPhone(p));
+      if (bad) throw new BillingError(400, `${bad} does not look like a Kenyan phone number.`);
+      input.payerPhones = [...new Set(input.payerPhones.map((p) => kenyanPhone(p).slice(-9)))].join(',');
+    }
     for (const [k, v] of Object.entries(input)) if (v !== undefined && Object.prototype.hasOwnProperty.call(req.body, k)) data[k] = ['kind', 'category', 'billingCycle'].includes(k) ? up(v) : k === 'notes' ? v || null : v;
     await prisma.customer.updateMany({ where: scoped(req, { id: existing.id }), data });
     if (data.name && data.name !== existing.name) await prisma.sale.updateMany({ where: scoped(req, { customerId: existing.id }), data: { customer: data.name } });
@@ -347,12 +357,18 @@ function billingRoutes({ prisma, requireOwner, mailer, sms, stk }) {
   }));
 
   router.get('/mpesa-open', handle(async (req, res) => {
-    const [mpesa, used, customers] = await Promise.all([
+    const [mpesa, used, customers, paidSales] = await Promise.all([
       prisma.mpesaPayment.findMany({ where: scoped(req), orderBy: { receivedAt: 'desc' } }),
       allocatedByMpesa(req),
       prisma.customer.findMany({ where: scoped(req, { active: true }) }),
+      prisma.sale.findMany({ where: scoped(req, { status: 'PAID', onAccount: false }) }),
     ]);
+    // Milk marked paid with a payment's M-Pesa code uses that payment up too.
+    const byCode = new Map(mpesa.map((p) => [p.transactionId, p.id]));
+    for (const s of paidSales) { const id = s.paymentRef && byCode.get(s.paymentRef); if (id) used.set(id, (used.get(id) || 0) + s.amount); }
     const byPhone = new Map(customers.filter((c) => kenyanPhone(c.phone)).map((c) => [kenyanPhone(c.phone).slice(-9), c.id]));
+    // Numbers remembered as paying for a customer (a parent for a child) point to that customer too.
+    for (const c of customers) for (const k of String(c.payerPhones || '').split(',').filter(Boolean)) if (!byPhone.has(k)) byPhone.set(k, c.id);
     const byName = new Map(customers.map((c) => [c.name.trim().toLowerCase(), c.id]));
     res.json(mpesa
       .map((p) => ({ ...out.payment(p), applied: used.get(p.id) || 0, remaining: p.amount - (used.get(p.id) || 0) }))
@@ -386,7 +402,17 @@ function billingRoutes({ prisma, requireOwner, mailer, sms, stk }) {
         mpesaPaymentId: input.mpesaPaymentId || null, paidOn: dbDate(input.paidOn || localDate()), note: input.note || null,
       }),
     });
-    if (input.mpesaPaymentId) await prisma.mpesaPayment.updateMany({ where: scoped(req, { id: input.mpesaPaymentId }), data: { status: 'MATCHED' } });
+    if (input.mpesaPaymentId) {
+      const mp = await prisma.mpesaPayment.findFirst({ where: scoped(req, { id: input.mpesaPaymentId }) });
+      const used = (await allocatedByMpesa(req)).get(mp.id) || 0;
+      // Fully used: confirmed. Part left over stays unallocated ("needs review") for the owner.
+      await prisma.mpesaPayment.updateMany({ where: scoped(req, { id: mp.id }), data: { status: used >= mp.amount ? 'MATCHED' : 'REVIEW' } });
+      const key = input.rememberPayer && kenyanPhone(mp.phone)?.slice(-9);
+      const list = String(customer.payerPhones || '').split(',').filter(Boolean);
+      if (key && kenyanPhone(customer.phone)?.slice(-9) !== key && !list.includes(key)) {
+        await prisma.customer.updateMany({ where: scoped(req, { id: customer.id }), data: { payerPhones: [...list, key].slice(-10).join(',') } });
+      }
+    }
     const { ledger } = await settleCustomer(prisma, req, customer.id);
     await logActivity(prisma, req, { type: 'payment', title: 'Customer payment recorded', detail: `${customer.name} · ${kes(amount)} · balance ${kes(ledger.balance)}` });
     res.status(201).json({ payment: paymentOut(created), customer: customerOut(customer, ledger) });
