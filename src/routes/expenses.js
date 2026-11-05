@@ -28,7 +28,15 @@ module.exports = function expenseRoutes({ prisma, requireOwner }) {
     res.status(201).json(out.expense(created));
   });
 
+  // A cost made by paying a supplier bill belongs to that bill (see src/lib/bills.js).
+  const fromBill = async (req) => {
+    const e = await prisma.expense.findFirst({ where: scoped(req, { id: req.params.id }) });
+    return Boolean(e && e.billPaymentId);
+  };
+  const BILL_COST = 'This cost is a payment on a supplier bill. Change or undo it on the Bills page.';
+
   router.patch('/:id', async (req, res) => {
+    if (await fromBill(req)) return res.status(409).json({ error: BILL_COST });
     const input = Body.partial().parse(req.body);
     const data = { ...input };
     if (input.date !== undefined) data.date = dbDate(input.date);
@@ -40,6 +48,7 @@ module.exports = function expenseRoutes({ prisma, requireOwner }) {
   });
 
   router.delete('/:id', async (req, res) => {
+    if (await fromBill(req)) return res.status(409).json({ error: BILL_COST });
     const { count } = await prisma.expense.deleteMany({ where: scoped(req, { id: req.params.id }) });
     if (!count) return res.status(404).json({ error: 'Expense not found' });
     res.status(204).end();

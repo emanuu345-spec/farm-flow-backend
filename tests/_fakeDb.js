@@ -7,7 +7,7 @@
 //     point at a cow of the SAME farm (P2003), and a cow with milk entries cannot
 //     be deleted (P2003).
 
-const MODELS = ['farm', 'user', 'platformAdmin', 'cow', 'milkEntry', 'sale', 'expense', 'supplier', 'mpesaPayment', 'activity', 'subscription', 'emailVerification', 'auditLog', 'staffInvite', 'tillConfig', 'ownerInvite', 'supportAccessGrant', 'passwordReset', 'customer', 'invoice', 'customerPayment', 'reminderLog', 'healthEvent', 'smsTopUp', 'breedingEvent'];
+const MODELS = ['farm', 'user', 'platformAdmin', 'cow', 'milkEntry', 'sale', 'expense', 'supplier', 'mpesaPayment', 'activity', 'subscription', 'emailVerification', 'auditLog', 'staffInvite', 'tillConfig', 'ownerInvite', 'supportAccessGrant', 'passwordReset', 'customer', 'invoice', 'customerPayment', 'reminderLog', 'healthEvent', 'smsTopUp', 'breedingEvent', 'supplierBill', 'supplierPayment', 'supplierBillFile'];
 
 // Prisma update values: a plain value, or { increment: n }.
 const applyUpdate = (row, data) => {
@@ -72,6 +72,9 @@ function makeDb(seed = {}) {
     mpesaPayment: { litres: 0, status: 'REVIEW' },
     staffInvite: { label: null, usedAt: null, usedById: null, revokedAt: null },
     supplier: { notes: null },
+    expense: { billPaymentId: null },
+    supplierBill: { supplierId: null, number: '', description: '', lines: null, amountPaid: 0, status: 'UNPAID', notes: null, attachmentName: null, attachmentType: null },
+    supplierPayment: { reference: null, note: null, expenseId: null },
   };
 
   function checkRules(name, data) {
@@ -84,6 +87,8 @@ function makeDb(seed = {}) {
     if (name === 'sale' && data.customerId && !tables.customer.some((c) => c.id === data.customerId && c.farmId === data.farmId)) throw Object.assign(new Error('fk'), { code: 'P2003' });
     if (name === 'breedingEvent' && !tables.cow.some((c) => c.id === data.cowId && c.farmId === data.farmId)) throw Object.assign(new Error('fk'), { code: 'P2003' });
     if (name === 'healthEvent' && !tables.cow.some((c) => c.id === data.cowId && c.farmId === data.farmId)) throw Object.assign(new Error('fk'), { code: 'P2003' });
+    if (name === 'supplierPayment' && !tables.supplierBill.some((b) => b.id === data.billId && b.farmId === data.farmId)) throw Object.assign(new Error('fk'), { code: 'P2003' });
+    if (name === 'expense' && data.billPaymentId && tables.expense.some((e) => e.billPaymentId === data.billPaymentId)) throw Object.assign(new Error('unique'), { code: 'P2002' });
     if (name === 'milkEntry' && !tables.cow.some((c) => c.id === data.cowId && c.farmId === data.farmId)) throw Object.assign(new Error('fk'), { code: 'P2003' });
   }
 

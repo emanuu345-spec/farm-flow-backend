@@ -129,6 +129,9 @@ model Farm {
   payments         MpesaPayment[]
   activity         Activity[]
   supportGrants    SupportAccessGrant[]
+  supplierBills    SupplierBill[]
+  supplierPayments SupplierPayment[]
+  billFiles        SupplierBillFile[]
 }
 
 // Trial, plan and status for each farm. No prices and no payments yet.
@@ -484,6 +487,9 @@ model Expense {
   description   String
   amount        Int
   paymentStatus PaymentStatus
+  // Set when this cost was made by paying a supplier bill (SupplierPayment). Such costs are
+  // changed or removed from the Bills page, never directly, so the bill and the cost agree.
+  billPaymentId String?         @unique
   createdAt     DateTime        @default(now())
 
   @@index([farmId, date])
@@ -501,6 +507,70 @@ model Supplier {
   createdAt DateTime       @default(now())
 
   @@index([farmId])
+}
+
+// A bill the farm received from a supplier (feed store, vet, hay, transport): money the farm owes.
+// The bill itself is NOT a cost in reports. Each payment against it creates a PAID Expense on the
+// day it is paid, so profit and cost reports count every bill once, when the money goes out.
+// supplierId points at a farm contact (Supplier) when one was picked; supplierName is always kept,
+// so deleting a contact never loses who the bill was from.
+model SupplierBill {
+  id             String          @id @default(cuid())
+  farmId         String
+  farm           Farm            @relation(fields: [farmId], references: [id], onDelete: Restrict)
+  supplierId     String?
+  supplierName   String
+  number         String          @default("") // the supplier's own invoice number, if any
+  billDate       DateTime        @db.Date
+  dueDate        DateTime        @db.Date
+  category       ExpenseCategory
+  description    String          @default("")
+  lines          Json? // [{ description, quantity, unitPrice, amount }]; total is their sum when given
+  total          Int
+  amountPaid     Int             @default(0)
+  status         BillStatus      @default(UNPAID)
+  notes          String?
+  attachmentName String?
+  attachmentType String?
+  createdAt      DateTime        @default(now())
+
+  payments SupplierPayment[]
+  file     SupplierBillFile?
+
+  @@unique([farmId, id])
+  @@index([farmId, dueDate])
+  @@index([farmId, supplierId])
+}
+
+// Money paid to a supplier against one bill (part payments allowed). Each one has its own Expense.
+model SupplierPayment {
+  id        String       @id @default(cuid())
+  farmId    String
+  farm      Farm         @relation(fields: [farmId], references: [id], onDelete: Restrict)
+  billId    String
+  bill      SupplierBill @relation(fields: [farmId, billId], references: [farmId, id], onDelete: Restrict)
+  amount    Int
+  method    PayMethod
+  reference String? // M-Pesa code, cheque or bank reference
+  paidOn    DateTime     @db.Date
+  note      String?
+  expenseId String?
+  createdAt DateTime     @default(now())
+
+  @@index([farmId, billId])
+}
+
+// The photo or PDF of the paper bill, kept apart so bill lists stay small.
+model SupplierBillFile {
+  id        String       @id @default(cuid())
+  farmId    String
+  farm      Farm         @relation(fields: [farmId], references: [id], onDelete: Restrict)
+  billId    String
+  bill      SupplierBill @relation(fields: [farmId, billId], references: [farmId, id], onDelete: Cascade)
+  data      Bytes
+  createdAt DateTime     @default(now())
+
+  @@unique([farmId, billId])
 }
 
 model Activity {
@@ -629,6 +699,12 @@ enum ExpenseCategory {
   LABOR
   TRANSPORT
   OTHER
+}
+
+enum BillStatus {
+  UNPAID
+  PARTIAL
+  PAID
 }
 
 enum PaymentStatus {

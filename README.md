@@ -193,6 +193,26 @@ and sending emails/SMS also need `payments:confirm`, settings need the owner). T
   Schedule it daily, e.g. a Render Cron Job: `curl -X POST https://<api>/api/billing-cron/$BILLING_CRON_SECRET`.
 * These invoices are statements of milk supplied, not KRA eTIMS tax invoices.
 
+## Supplier bills (what the farm owes)
+
+Routes live in `src/routes/bills.js` under `/api/bills` (gated by the `expenses` permission: view to read, write to
+add bills and payments, delete to delete a bill or undo a payment). Rules are in `src/lib/bills.js`.
+
+* A **bill** comes from a farm contact (`supplierId`) or a typed supplier name, with the supplier's bill number, bill
+  date, pay-by date (default 30 days), the expense category, and item lines or a total. Status is stored as
+  unpaid/partial/paid; "overdue" (unpaid or part paid after the pay-by date) is computed. A photo or PDF of the paper
+  bill (up to 700 KB) is kept in `SupplierBillFile` (`GET/PUT/DELETE /api/bills/:id/file`).
+* **Payments** (`POST /api/bills/:id/payments`): cash, M-Pesa (10-character code required), bank or other; part
+  payments allowed, never more than is owed. `DELETE /api/bills/payments/:id` undoes one.
+* **No double counting.** A bill is not a cost by itself. Each payment creates one PAID `Expense` dated the day it was
+  paid, in the bill's category, linked by `Expense.billPaymentId`; reports therefore count each bill once, as money
+  goes out. Those expenses can only be changed or removed through the bill (the expenses routes answer 409). A cost
+  already recorded as an expense "on credit" is counted in reports when recorded, so it must not also be entered as a
+  bill: `POST /api/bills/from-expense/:id` moves it into a bill instead (the credit expense is removed, the bill takes
+  its amount), and `GET /api/bills/credit-costs` lists the ones that could be moved.
+* **What we owe**: `GET /api/bills/summary` gives totals, overdue, due in the next 7 days, owed by days past due
+  (not due, 1-30, 31-60, 61-90, 90+) and by supplier, plus the bills to show on Today.
+
 ## Animal health and breeding
 
 * **Health** (`/api/health`, permission `health`): treatments, vaccinations, deworming, vet visits. Milk withdrawal days
