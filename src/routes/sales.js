@@ -6,6 +6,9 @@ const { SaleBody } = require('../lib/schemas');
 const out = require('../lib/serialize');
 const { settleCustomer } = require('../lib/ledger');
 const { withheldOn } = require('../lib/health');
+const { appliedOf } = require('../lib/matching');
+const { kenyanPhone } = require('../lib/sms');
+const { localDate } = require('../lib/dates');
 
 // customerId links the sale to a customer account (Invoices page). A "pending" sale to a
 // customer is on account: it is added to what they owe and paid off by their payments.
@@ -139,6 +142,70 @@ module.exports = function saleRoutes({ prisma, requireOwner }) {
     if (existing.customerId && existing.customerId !== customerId) await settleCustomer(prisma, req, existing.customerId);
     const creditWarning = await afterCustomerChange(req, customerId);
     res.json({ ...out.sale(await prisma.sale.findFirst({ where: scoped(req, { id: req.params.id }) })), creditWarning });
+  });
+
+  // Part of an unpaid sale is paid (Nora pays 500 of 900). A sale with no customer account gets one
+  // (a simple credit account in the buyer's name, or one the owner picks), so the rest stays owed
+  // and later payments, reminders and "Who owes" all work. The money can come from cash, bank, an
+  // M-Pesa code, or an M-Pesa payment already on the Payments page (mpesaPaymentId).
+  router.post('/:id/part-payment', async (req, res) => {
+    const input = z.object({
+      amount: z.number().int().min(1).max(100_000_000).optional(),
+      method: z.enum(['cash', 'mpesa', 'bank', 'other']),
+      reference: text(60).optional(),
+      mpesaPaymentId: text(40).optional(),
+      customerId: text(40).optional(),
+      phone: text(20).optional(),
+    }).parse(req.body);
+    const sale = await prisma.sale.findFirst({ where: scoped(req, { id: req.params.id }) });
+    if (!sale) return res.status(404).json({ error: 'Sale not found' });
+    if (sale.status !== 'PENDING') return res.status(409).json({ error: 'This milk is not unpaid any more.' });
+    if (await lockedByInvoice(req, res, sale)) return;
+
+    let mpesa = null;
+    let amount = input.amount;
+    if (input.mpesaPaymentId) {
+      mpesa = await prisma.mpesaPayment.findFirst({ where: scoped(req, { id: input.mpesaPaymentId }) });
+      if (!mpesa) return res.status(404).json({ error: 'M-Pesa payment not found' });
+      const left = mpesa.amount - (await appliedOf(prisma, req, mpesa));
+      amount = Math.min(amount ?? left, left);
+      if (amount <= 0) return res.status(409).json({ error: 'Nothing is left of that M-Pesa payment.' });
+    }
+    if (!amount) return res.status(400).json({ error: 'Enter the amount paid.' });
+    if (amount >= sale.amount && !sale.customerId) return res.status(400).json({ error: 'That is the whole amount: use Mark paid instead.' });
+
+    // The account the rest is owed on.
+    let customer = null;
+    if (sale.customerId) customer = await prisma.customer.findFirst({ where: scoped(req, { id: sale.customerId }) });
+    else if (input.customerId) {
+      customer = await prisma.customer.findFirst({ where: scoped(req, { id: input.customerId }) });
+      if (!customer) return res.status(400).json({ error: 'That customer account was not found' });
+    } else {
+      const name = sale.customer.trim().slice(0, 120);
+      if (await prisma.customer.findFirst({ where: scoped(req, { name }) })) {
+        return res.status(409).json({ error: `There is already a customer called ${name}. Choose them, or check it is the same person.`, code: 'NAME_TAKEN' });
+      }
+      const phone = input.phone && kenyanPhone(input.phone) ? input.phone : '';
+      customer = await prisma.customer.create({ data: withFarm(req, { name, kind: 'CREDIT', category: sale.category, phone, email: '', rate: null, billingCycle: 'MONTHLY', termsDays: 7, creditLimit: null, autoInvoice: false, autoRemind: false, smsOptOut: false, language: 'en', active: true, notes: 'Opened for a part payment', payerPhones: '' }) });
+      await logActivity(prisma, req, { type: 'payment', title: 'Customer account opened', detail: `${name} · for a part payment` });
+    }
+    if (!sale.customerId || !sale.onAccount) {
+      await prisma.sale.updateMany({ where: scoped(req, { id: sale.id }), data: { customerId: customer.id, customer: customer.name, onAccount: true } });
+    }
+    await prisma.customerPayment.create({
+      data: withFarm(req, {
+        customerId: customer.id, invoiceId: null, amount, method: up(input.method), reference: mpesa ? mpesa.transactionId : input.reference || null,
+        mpesaPaymentId: mpesa ? mpesa.id : null, paidOn: dbDate(localDate()), note: `Part payment for ${sale.litres} L on ${sale.date.toISOString().slice(0, 10)}`,
+      }),
+    });
+    if (mpesa) {
+      const left = mpesa.amount - (await appliedOf(prisma, req, mpesa));
+      await prisma.mpesaPayment.updateMany({ where: scoped(req, { id: mpesa.id }), data: { status: left > 0 ? 'REVIEW' : 'MATCHED' } });
+    }
+    const { ledger } = await settleCustomer(prisma, req, customer.id);
+    const left = ledger.saleLeft.get(sale.id) ?? 0;
+    await logActivity(prisma, req, { type: 'payment', title: 'Part payment recorded', detail: `${customer.name} · KES ${amount.toLocaleString('en-KE')} paid · KES ${left.toLocaleString('en-KE')} still owed on this milk` });
+    res.status(201).json({ sale: out.sale(await prisma.sale.findFirst({ where: scoped(req, { id: sale.id }) })), customerId: customer.id, customer: customer.name, paid: amount, stillOwed: left, balance: ledger.balance });
   });
 
   router.delete('/:id', async (req, res) => {
