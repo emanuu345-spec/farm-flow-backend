@@ -49,6 +49,13 @@ const db = makeDb({
     { id: 'm2', farmId: 'demo', cowId: 'c2', date: day, shift: 'MORNING', litres: 11, notes: null, createdAt: at(290) },
   ],
   // Health: Wanjiru is on mastitis treatment (her milk is on hold), Njeri's vaccination is due, Atieno's deworming is late.
+  // Breeding: Wanjiru is due on heat soon, Njeri's pregnancy check is late, Atieno calves in about two weeks.
+  breedingEvent: [
+    { id: 'b1', farmId: 'demo', cowId: 'c1', date: ago(18), kind: 'HEAT', notes: 'Mounting others, clear discharge', createdAt: at(18 * 1440) },
+    { id: 'b2', farmId: 'demo', cowId: 'c2', date: ago(50), kind: 'AI', bull: 'Friesian · KAGRC straw 2231', technician: 'KAGRC Kiambu', cost: 1500, createdAt: at(50 * 1440) },
+    { id: 'b3', farmId: 'demo', cowId: 'c3', date: ago(270), kind: 'AI', bull: 'Ayrshire · straw 118', technician: 'KAGRC Kiambu', cost: 1500, createdAt: at(270 * 1440) },
+    { id: 'b4', farmId: 'demo', cowId: 'c3', date: ago(220), kind: 'PREGNANCY_CHECK', result: 'positive', technician: 'Dr. Akinyi', cost: 500, createdAt: at(220 * 1440) },
+  ],
   healthEvent: [
     { id: 'h1', farmId: 'demo', cowId: 'c1', date: ago(1), kind: 'TREATMENT', condition: 'Mastitis (front left)', drug: 'Mastijet Fort', dose: '1 tube per quarter', vet: 'Dr. Akinyi', cost: 1800, milkWithdrawalDays: 4, meatWithdrawalDays: 7, nextDue: dayStart(addDays(localDate(), 2)), createdAt: at(1500) },
     { id: 'h2', farmId: 'demo', cowId: 'c2', date: ago(180), kind: 'VACCINATION', drug: 'Lumpy skin (LSD) vaccine', vet: 'Dr. Akinyi', cost: 350, nextDue: dayStart(addDays(localDate(), 4)), createdAt: at(180 * 1440) },

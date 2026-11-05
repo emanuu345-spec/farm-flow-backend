@@ -192,3 +192,13 @@ and sending emails/SMS also need `payments:confirm`, settings need the owner). T
   period, emails them, and SMSes `autoRemind` customers with overdue milk at most once every `reminderDays`.
   Schedule it daily, e.g. a Render Cron Job: `curl -X POST https://<api>/api/billing-cron/$BILLING_CRON_SECRET`.
 * These invoices are statements of milk supplied, not KRA eTIMS tax invoices.
+
+## Animal health and breeding
+
+* **Health** (`/api/health`, permission `health`): treatments, vaccinations, deworming, vet visits. Milk withdrawal days
+  put a cow's milk "on hold"; `/api/farm/summary` reports `withheldLitres` and `saleableLitres`, milk entries return
+  `onHold`, and sales warn (`withdrawalWarning`) when more than the saleable milk is sold. Milkers can view, not record.
+* **Breeding** (`/api/breeding`, behind the `herd` permission): heat, AI/bull service, pregnancy check, calving (a calf
+  tag adds the calf to the herd), drying off, abortion. `src/lib/breeding.js` works out each cow's stage and dates
+  (21-day heat cycle, PD from day 45, 283-day gestation, dry off 60 days before calving) and keeps the cow's herd
+  status in step. `GET /api/reminders?from&to` merges breeding and health due dates for the calendar.

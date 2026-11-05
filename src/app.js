@@ -26,6 +26,7 @@ const { billingRoutes, billingCronRoutes, smsTopUpCallbackRoutes } = require('./
 const { stkClient } = require('./lib/daraja');
 const platformSmsRoutes = require('./routes/platformSms');
 const healthRoutes = require('./routes/health');
+const { breedingRoutes, reminderRoutes } = require('./routes/breeding');
 
 // Builds the Express app. The database client is passed in so tests can use a
 // fake one; index.js passes the real one.
@@ -85,6 +86,8 @@ function createApp({ prisma, ...options }) {
   const farm = farmRoutes(deps);
   app.use('/api/cows', farmAuth, gate('herd'), cowRoutes(deps));
   app.use('/api/health', farmAuth, gate('health'), healthRoutes(deps));
+  app.use('/api/breeding', farmAuth, gate('herd'), breedingRoutes(deps));
+  app.use('/api/reminders', farmAuth, gate('herd'), reminderRoutes(deps));
   app.use('/api/milk', farmAuth, gate('milk'), milkRoutes(deps));
   app.use('/api/sales', farmAuth, gate('sales'), saleRoutes(deps));
   app.use('/api/expenses', farmAuth, gate('expenses'), expenseRoutes(deps));

@@ -112,6 +112,7 @@ model Farm {
 
   customers        Customer[]
   healthEvents     HealthEvent[]
+  breedingEvents   BreedingEvent[]
   invoices         Invoice[]
   customerPayments CustomerPayment[]
   reminders        ReminderLog[]
@@ -241,8 +242,9 @@ model Cow {
   notes        String?
   createdAt    DateTime  @default(now())
 
-  milkEntries  MilkEntry[]
-  healthEvents HealthEvent[]
+  milkEntries    MilkEntry[]
+  healthEvents   HealthEvent[]
+  breedingEvents BreedingEvent[]
 
   @@unique([farmId, tag]) // a tag is unique inside one farm, not across the platform
   @@unique([farmId, id]) // lets MilkEntry link to a cow of the SAME farm only
@@ -337,6 +339,29 @@ model SmsTopUp {
   paidAt            DateTime?
 
   @@index([farmId, createdAt])
+}
+
+// The breeding story of one cow: heat seen, served (AI or bull), pregnancy check, calving, drying off.
+// Due dates (next heat, pregnancy check, calving, dry-off) are worked out from these (src/lib/breeding.js).
+model BreedingEvent {
+  id         String       @id @default(cuid())
+  farmId     String
+  farm       Farm         @relation(fields: [farmId], references: [id], onDelete: Restrict)
+  cowId      String
+  cow        Cow          @relation(fields: [farmId, cowId], references: [farmId, id], onDelete: Restrict)
+  date       DateTime     @db.Date
+  kind       BreedingKind
+  bull       String? // bull name or semen straw code
+  technician String? // AI technician / inseminator
+  cost       Int          @default(0)
+  result     String? // pregnancy check: "positive" or "negative"
+  calfSex    String? // calving: "female", "male", "twins"
+  calfCowId  String? // the calf, when it was added to the herd at calving
+  notes      String?
+  createdAt  DateTime     @default(now())
+
+  @@index([farmId, date])
+  @@index([farmId, cowId])
 }
 
 // ───────────────────────── Customers, invoices and reminders ─────────────────────────
@@ -619,6 +644,16 @@ enum ActivityType {
   EXPENSE
   HERD
   IMPORT
+}
+
+enum BreedingKind {
+  HEAT
+  AI
+  NATURAL_SERVICE
+  PREGNANCY_CHECK
+  CALVING
+  ABORTION
+  DRY_OFF
 }
 
 enum HealthKind {

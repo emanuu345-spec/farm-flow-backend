@@ -7,7 +7,7 @@
 //     point at a cow of the SAME farm (P2003), and a cow with milk entries cannot
 //     be deleted (P2003).
 
-const MODELS = ['farm', 'user', 'platformAdmin', 'cow', 'milkEntry', 'sale', 'expense', 'supplier', 'mpesaPayment', 'activity', 'subscription', 'emailVerification', 'auditLog', 'staffInvite', 'tillConfig', 'ownerInvite', 'supportAccessGrant', 'passwordReset', 'customer', 'invoice', 'customerPayment', 'reminderLog', 'healthEvent', 'smsTopUp'];
+const MODELS = ['farm', 'user', 'platformAdmin', 'cow', 'milkEntry', 'sale', 'expense', 'supplier', 'mpesaPayment', 'activity', 'subscription', 'emailVerification', 'auditLog', 'staffInvite', 'tillConfig', 'ownerInvite', 'supportAccessGrant', 'passwordReset', 'customer', 'invoice', 'customerPayment', 'reminderLog', 'healthEvent', 'smsTopUp', 'breedingEvent'];
 
 // Prisma update values: a plain value, or { increment: n }.
 const applyUpdate = (row, data) => {
@@ -60,6 +60,7 @@ function makeDb(seed = {}) {
     customerPayment: { invoiceId: null, reference: null, mpesaPaymentId: null, note: null },
     reminderLog: { invoiceId: null, error: null, automatic: false, creditsUsed: 0 },
     smsTopUp: { status: 'PENDING', checkoutRequestId: null, merchantRequestId: null, mpesaReceipt: null, amountPaid: null, resultDesc: null, requestedById: null, adjustment: false, paidAt: null },
+    breedingEvent: { bull: null, technician: null, cost: 0, result: null, calfSex: null, calfCowId: null, notes: null },
     healthEvent: { condition: null, drug: null, dose: null, vet: null, cost: 0, milkWithdrawalDays: 0, meatWithdrawalDays: 0, nextDue: null, expenseId: null, notes: null },
     farm: { location: '', status: 'ACTIVE', milkTarget: 0, standardRate: 60, kccRate: 45, mpesaTill: '', mpesaPaybill: '', paybillAccount: '', kraPin: '', invoicePrefix: 'INV', invoiceSeq: 0, reminderDays: 7, smsCredits: 0 },
     user: { active: true, emailVerifiedAt: null },
@@ -81,6 +82,7 @@ function makeDb(seed = {}) {
     if (name === 'customer' && tables.customer.some((c) => c.farmId === data.farmId && c.name === data.name)) throw Object.assign(new Error('unique'), { code: 'P2002' });
     if (name === 'invoice' && tables.invoice.some((i) => i.farmId === data.farmId && i.number === data.number)) throw Object.assign(new Error('unique'), { code: 'P2002' });
     if (name === 'sale' && data.customerId && !tables.customer.some((c) => c.id === data.customerId && c.farmId === data.farmId)) throw Object.assign(new Error('fk'), { code: 'P2003' });
+    if (name === 'breedingEvent' && !tables.cow.some((c) => c.id === data.cowId && c.farmId === data.farmId)) throw Object.assign(new Error('fk'), { code: 'P2003' });
     if (name === 'healthEvent' && !tables.cow.some((c) => c.id === data.cowId && c.farmId === data.farmId)) throw Object.assign(new Error('fk'), { code: 'P2003' });
     if (name === 'milkEntry' && !tables.cow.some((c) => c.id === data.cowId && c.farmId === data.farmId)) throw Object.assign(new Error('fk'), { code: 'P2003' });
   }
@@ -160,7 +162,7 @@ function makeDb(seed = {}) {
       },
       deleteMany: async ({ where }) => {
         const rows = tables[name].filter((r) => matches(r, where));
-        if (name === 'cow' && rows.some((c) => tables.milkEntry.some((m) => m.cowId === c.id) || tables.healthEvent.some((h) => h.cowId === c.id))) throw Object.assign(new Error('fk'), { code: 'P2003' });
+        if (name === 'cow' && rows.some((c) => tables.milkEntry.some((m) => m.cowId === c.id) || tables.healthEvent.some((h) => h.cowId === c.id) || tables.breedingEvent.some((b) => b.cowId === c.id))) throw Object.assign(new Error('fk'), { code: 'P2003' });
         tables[name] = tables[name].filter((r) => !rows.includes(r));
         return { count: rows.length };
       },
