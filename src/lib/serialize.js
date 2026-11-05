@@ -20,7 +20,7 @@ const sale = (s) => ({
 });
 
 const expense = (e) => ({
-  id: e.id, date: fromDbDate(e.date), category: low(e.category), supplier: e.supplier, description: e.description,
+  id: e.id, date: fromDbDate(e.date), category: low(e.category), supplier: e.supplier, description: e.description, fromBill: Boolean(e.billPaymentId),
   amount: e.amount, paymentStatus: low(e.paymentStatus),
 });
 

@@ -66,8 +66,28 @@ const db = makeDb({
     { id: 'cu2', farmId: 'demo', name: 'Mama Wanjiku', kind: 'CREDIT', category: 'LOCAL', phone: '0712345678', creditLimit: 500, autoRemind: true, language: 'sw', createdAt: at(60 * 24 * 20) },
   ],
   sale: [...accountSales, ...creditSales, { id: 's1', farmId: 'demo', date: day, customer: 'Githunguri KCC', category: 'KCC', litres: 20, rate: 45, amount: 900, status: 'PAID', paymentRef: null, createdAt: at(200) }],
-  expense: [{ id: 'e1', farmId: 'demo', date: day, category: 'FEED', supplier: 'Githunguri Feeds', description: 'Dairy meal · 4 bags', amount: 6400, paymentStatus: 'PAID', createdAt: at(100) }],
-  supplier: [{ id: 'sp1', farmId: 'demo', name: 'Dr. Akinyi', role: 'Veterinary', phone: '0712 345 678', status: 'ACTIVE', notes: null, createdAt: at(900) }],
+  expense: [
+    { id: 'e1', farmId: 'demo', date: day, category: 'FEED', supplier: 'Githunguri Feeds', description: 'Dairy meal · 4 bags', amount: 6400, paymentStatus: 'PAID', createdAt: at(100) },
+    // The part payment on the Githunguri Feeds bill below, and a cost on credit the Bills page offers to move into a bill.
+    { id: 'e2', farmId: 'demo', date: ago(20), category: 'FEED', supplier: 'Githunguri Feeds', description: 'Bill GF-1187 · Dairy meal and minerals (part payment)', amount: 10000, paymentStatus: 'PAID', billPaymentId: 'bp1', createdAt: at(20 * 1440) },
+    { id: 'e3', farmId: 'demo', date: ago(6), category: 'TRANSPORT', supplier: 'Kamau Transporters', description: 'Milk cans to Githunguri, 2 weeks', amount: 2800, paymentStatus: 'CREDIT', createdAt: at(6 * 1440) },
+    { id: 'e4', farmId: 'demo', date: ago(30), category: 'HAY', supplier: 'Limuru Hay Growers', description: 'Bill LH-77 · Rhodes hay, 60 bales', amount: 18000, paymentStatus: 'PAID', billPaymentId: 'bp2', createdAt: at(30 * 1440) },
+  ],
+  supplier: [
+    { id: 'sp1', farmId: 'demo', name: 'Dr. Akinyi', role: 'Veterinary', phone: '0712 345 678', status: 'ACTIVE', notes: null, createdAt: at(900) },
+    { id: 'sp2', farmId: 'demo', name: 'Githunguri Feeds', role: 'Feed store', phone: '0720 111 222', status: 'ACTIVE', notes: null, createdAt: at(800) },
+  ],
+  // Supplier bills: a feed bill part paid and overdue, a vet bill due in 3 days, a hay bill paid in full.
+  supplierBill: [
+    { id: 'bl1', farmId: 'demo', supplierId: 'sp2', supplierName: 'Githunguri Feeds', number: 'GF-1187', billDate: ago(45), dueDate: ago(15), category: 'FEED', description: 'Dairy meal and minerals',
+      lines: [{ description: 'Dairy meal 70 kg', quantity: 8, unitPrice: 3100, amount: 24800 }, { description: 'Maclick super 2 kg', quantity: 4, unitPrice: 650, amount: 2600 }], total: 27400, amountPaid: 10000, status: 'PARTIAL', createdAt: at(45 * 1440) },
+    { id: 'bl2', farmId: 'demo', supplierId: 'sp1', supplierName: 'Dr. Akinyi', number: 'VET-0412', billDate: ago(11), dueDate: dayStart(addDays(localDate(), 3)), category: 'VETERINARY', description: 'Mastitis treatment and LSD vaccination', total: 4650, createdAt: at(11 * 1440) },
+    { id: 'bl3', farmId: 'demo', supplierName: 'Limuru Hay Growers', number: 'LH-77', billDate: ago(40), dueDate: ago(26), category: 'HAY', description: 'Rhodes hay, 60 bales', total: 18000, amountPaid: 18000, status: 'PAID', createdAt: at(40 * 1440) },
+  ],
+  supplierPayment: [
+    { id: 'bp1', farmId: 'demo', billId: 'bl1', amount: 10000, method: 'MPESA', reference: 'SKD4H7J2LQ', paidOn: ago(20), expenseId: 'e2', createdAt: at(20 * 1440) },
+    { id: 'bp2', farmId: 'demo', billId: 'bl3', amount: 18000, method: 'BANK', reference: 'EFT 330918', paidOn: ago(30), expenseId: 'e4', createdAt: at(30 * 1440) },
+  ],
   mpesaPayment: [{ id: 'p1', farmId: 'demo', transactionId: 'QJK4M9P2', amount: 900, phone: '2547XXXXXX01', customer: 'Githunguri KCC', litres: 15, status: 'REVIEW', receivedAt: at(120), createdAt: at(120) }],
   activity: [{ id: 'a1', farmId: 'demo', type: 'MILK', title: 'Morning milking logged', detail: '9.5 L from Wanjiru', createdAt: at(300) }],
 });
