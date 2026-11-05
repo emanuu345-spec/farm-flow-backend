@@ -5,6 +5,7 @@ const { z, text } = require('../lib/validate');
 const out = require('../lib/serialize');
 const { can, LABELS } = require('../lib/permissions');
 const { withheldOn } = require('../lib/health');
+const { loadLedgers } = require('../lib/ledger');
 
 const SettingsBody = z.object({
   farmName: text(80).min(1),
@@ -58,8 +59,18 @@ module.exports = function farmRoutes({ prisma, requireOwner }) {
       prisma.sale.findMany({ where: scoped(req, { date: dayStart(addDays(today, -1)) }) }),
     ]);
     const money = can(req.user.role, 'money:view');
-    const paidSum = (list) => list.filter((s) => s.status === 'PAID').reduce((sum, s) => sum + s.amount, 0);
-    const unpaidSum = (list) => list.filter((s) => s.status === 'PENDING').reduce((sum, s) => sum + s.amount, 0);
+    // What is still owed on each account sale (part payments count as paid money).
+    const accountIds = [...new Set([...monthSales, ...yesterdaySales].filter((x) => x.customerId && x.onAccount).map((x) => x.customerId))];
+    const accounts = money && accountIds.length ? await prisma.customer.findMany({ where: scoped(req, { id: { in: accountIds } }) }) : [];
+    const ledgers = accounts.length ? await loadLedgers(prisma, req, accounts) : new Map();
+    const owedOn = (x) => {
+      if (x.status === 'PAID') return 0;
+      if (x.status !== 'PENDING') return x.amount; // home use: never money in
+      const l = x.customerId && x.onAccount ? ledgers.get(x.customerId)?.ledger.saleLeft.get(x.id) : undefined;
+      return l ?? x.amount;
+    };
+    const paidSum = (list) => list.filter((x) => x.status !== 'INTERNAL').reduce((sum, x) => sum + x.amount - owedOn(x), 0);
+    const unpaidSum = (list) => list.filter((x) => x.status === 'PENDING').reduce((sum, x) => sum + owedOn(x), 0);
     const kccLitres = sales.filter((s) => s.category === 'KCC').reduce((sum, s) => sum + s.litres, 0);
     const milked = Math.round(milk.reduce((sum, m) => sum + m.litres, 0) * 10) / 10;
     const sold = Math.round(sales.reduce((sum, s) => sum + s.litres, 0) * 10) / 10;
