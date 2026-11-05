@@ -7,7 +7,7 @@
 //     point at a cow of the SAME farm (P2003), and a cow with milk entries cannot
 //     be deleted (P2003).
 
-const MODELS = ['farm', 'user', 'platformAdmin', 'cow', 'milkEntry', 'sale', 'expense', 'supplier', 'mpesaPayment', 'activity', 'subscription', 'emailVerification', 'auditLog', 'staffInvite', 'tillConfig', 'ownerInvite', 'supportAccessGrant', 'passwordReset'];
+const MODELS = ['farm', 'user', 'platformAdmin', 'cow', 'milkEntry', 'sale', 'expense', 'supplier', 'mpesaPayment', 'activity', 'subscription', 'emailVerification', 'auditLog', 'staffInvite', 'tillConfig', 'ownerInvite', 'supportAccessGrant', 'passwordReset', 'customer', 'invoice', 'customerPayment', 'reminderLog'];
 
 // Prisma update values: a plain value, or { increment: n }.
 const applyUpdate = (row, data) => {
@@ -54,8 +54,12 @@ function makeDb(seed = {}) {
   const defaults = {
     cow: { dailyAverage: 0, lastCalving: null, notes: null },
     milkEntry: { notes: null },
-    sale: { paymentRef: null },
-    farm: { location: '', status: 'ACTIVE', milkTarget: 0, standardRate: 60, kccRate: 45 },
+    sale: { paymentRef: null, overrideReason: null, customerId: null, onAccount: false, invoiceId: null },
+    customer: { kind: 'CREDIT', category: 'LOCAL', phone: '', email: '', rate: null, billingCycle: 'MONTHLY', termsDays: 7, creditLimit: null, autoInvoice: false, autoRemind: false, smsOptOut: false, language: 'en', active: true, notes: null },
+    invoice: { amountPaid: 0, status: 'DRAFT', sentAt: null, notes: null },
+    customerPayment: { invoiceId: null, reference: null, mpesaPaymentId: null, note: null },
+    reminderLog: { invoiceId: null, error: null, automatic: false },
+    farm: { location: '', status: 'ACTIVE', milkTarget: 0, standardRate: 60, kccRate: 45, mpesaTill: '', mpesaPaybill: '', paybillAccount: '', kraPin: '', invoicePrefix: 'INV', invoiceSeq: 0, reminderDays: 7, smsUsername: '', smsApiKeyEnc: '', smsSenderId: '' },
     user: { active: true, emailVerifiedAt: null },
     emailVerification: { attempts: 0, consumedAt: null },
     tillConfig: { shortcode: null, active: true },
@@ -72,8 +76,14 @@ function makeDb(seed = {}) {
     if (name === 'mpesaPayment' && tables.mpesaPayment.some((p) => p.farmId === data.farmId && p.transactionId === data.transactionId)) throw Object.assign(new Error('unique'), { code: 'P2002' });
     if (name === 'user' && tables.user.some((u) => u.login === data.login)) throw Object.assign(new Error('unique'), { code: 'P2002' });
     if (name === 'cow' && tables.cow.some((c) => c.farmId === data.farmId && c.tag === data.tag)) throw Object.assign(new Error('unique'), { code: 'P2002' });
+    if (name === 'customer' && tables.customer.some((c) => c.farmId === data.farmId && c.name === data.name)) throw Object.assign(new Error('unique'), { code: 'P2002' });
+    if (name === 'invoice' && tables.invoice.some((i) => i.farmId === data.farmId && i.number === data.number)) throw Object.assign(new Error('unique'), { code: 'P2002' });
+    if (name === 'sale' && data.customerId && !tables.customer.some((c) => c.id === data.customerId && c.farmId === data.farmId)) throw Object.assign(new Error('fk'), { code: 'P2003' });
     if (name === 'milkEntry' && !tables.cow.some((c) => c.id === data.cowId && c.farmId === data.farmId)) throw Object.assign(new Error('fk'), { code: 'P2003' });
   }
+
+  // Seed rows get the same column defaults the database would give them.
+  for (const name of MODELS) tables[name] = tables[name].map((r) => ({ ...(defaults[name] || {}), ...r }));
 
   const db = {};
   for (const name of MODELS) {

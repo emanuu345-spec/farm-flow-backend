@@ -21,7 +21,8 @@ const { ownerRoutes: tillOwnerRoutes, publicRoutes: tillPublicRoutes } = require
 const platformRoutes = require('./routes/platform');
 const { adminRoutes: ownerInviteAdminRoutes, publicRoutes: ownerJoinRoutes } = require('./routes/ownerInvites');
 const { adminRoutes: supportAdminRoutes, ownerRoutes: supportOwnerRoutes } = require('./routes/support');
-const { sendMail } = require('./lib/mail');
+const { sendMail, isMailConfigured } = require('./lib/mail');
+const { billingRoutes, billingCronRoutes } = require('./routes/billing');
 
 // Builds the Express app. The database client is passed in so tests can use a
 // fake one; index.js passes the real one.
@@ -67,6 +68,12 @@ function createApp({ prisma, ...options }) {
   app.use('/api/platform', adminAuth, platformRoutes({ prisma }));
   app.use('/api/platform', adminAuth, supportAdminRoutes({ prisma }));
 
+  // Invoice emails and SMS reminders. Without credentials they are simulated (logged, not sent).
+  // SMS go out through each farm's own Africa's Talking account (see src/lib/sms.js).
+  // `options.mailer` / `options.sms` let tests and the demo server capture them instead.
+  const billingDeps = { prisma, requireOwner, mailer: options.mailer || (isMailConfigured() ? sendMail : null), sms: options.sms || null };
+  app.use('/api/billing-cron', billingCronRoutes(billingDeps));
+
   // Farm routes. Each is mounted behind farmAuth, so req.farmId is always set.
   const deps = { prisma, requireOwner };
   const farm = farmRoutes(deps);
@@ -76,6 +83,7 @@ function createApp({ prisma, ...options }) {
   app.use('/api/expenses', farmAuth, gate('expenses'), expenseRoutes(deps));
   app.use('/api/suppliers', farmAuth, gate('contacts'), supplierRoutes(deps));
   app.use('/api/payments', farmAuth, gate('payments'), paymentRoutes(deps));
+  app.use('/api/billing', farmAuth, gate('sales'), billingRoutes(billingDeps));
   const invites = inviteOwnerRoutes(deps);
   app.use('/api/invites', farmAuth, requireOwner, invites.invites);
   app.use('/api/staff', farmAuth, requireOwner, invites.staff);

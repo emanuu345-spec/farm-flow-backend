@@ -89,28 +89,45 @@ model OwnerInvite {
 // ───────────────────────── The farm (the tenant) ─────────────────────────
 
 model Farm {
-  id           String     @id @default(cuid())
-  name         String
-  location     String     @default("")
-  status       FarmStatus @default(ACTIVE)
+  id             String     @id @default(cuid())
+  name           String
+  location       String     @default("")
+  status         FarmStatus @default(ACTIVE)
   // Farm settings used by the dashboard and payment matching.
-  milkTarget   Float      @default(0)
-  standardRate Float      @default(60)
-  kccRate      Float      @default(45)
-  createdAt    DateTime   @default(now())
+  milkTarget     Float      @default(0)
+  standardRate   Float      @default(60)
+  kccRate        Float      @default(45)
+  // Billing: printed on invoices and in SMS reminders ("Pay via Till 123456").
+  mpesaTill      String     @default("")
+  mpesaPaybill   String     @default("")
+  paybillAccount String     @default("") // blank: the customer's invoice number is the account
+  kraPin         String     @default("")
+  invoicePrefix  String     @default("INV")
+  invoiceSeq     Int        @default(0) // last invoice number used
+  reminderDays   Int        @default(7) // gap between automatic SMS reminders to one customer
+  // The farm's OWN Africa's Talking account (the farm tops it up and pays for its SMS).
+  // The API key is encrypted (src/lib/secretBox.js) and never sent back to the browser.
+  smsUsername    String     @default("")
+  smsApiKeyEnc   String     @default("")
+  smsSenderId    String     @default("")
+  createdAt      DateTime   @default(now())
 
-  users         User[]
-  invites       StaffInvite[]
-  subscription  Subscription?
-  till          TillConfig?
-  cows          Cow[]
-  milkEntries   MilkEntry[]
-  sales         Sale[]
-  expenses      Expense[]
-  suppliers     Supplier[]
-  payments      MpesaPayment[]
-  activity      Activity[]
-  supportGrants SupportAccessGrant[]
+  customers        Customer[]
+  invoices         Invoice[]
+  customerPayments CustomerPayment[]
+  reminders        ReminderLog[]
+  users            User[]
+  invites          StaffInvite[]
+  subscription     Subscription?
+  till             TillConfig?
+  cows             Cow[]
+  milkEntries      MilkEntry[]
+  sales            Sale[]
+  expenses         Expense[]
+  suppliers        Supplier[]
+  payments         MpesaPayment[]
+  activity         Activity[]
+  supportGrants    SupportAccessGrant[]
 }
 
 // Trial, plan and status for each farm. No prices and no payments yet.
@@ -246,21 +263,135 @@ model MilkEntry {
 }
 
 model Sale {
-  id         String       @id @default(cuid())
-  farmId     String
-  farm       Farm         @relation(fields: [farmId], references: [id], onDelete: Restrict)
-  date       DateTime     @db.Date
-  customer   String
-  category   SaleCategory
-  litres     Float
-  rate       Float
-  amount     Int
-  status     SaleStatus
-  paymentRef String?
+  id             String       @id @default(cuid())
+  farmId         String
+  farm           Farm         @relation(fields: [farmId], references: [id], onDelete: Restrict)
+  date           DateTime     @db.Date
+  customer       String
+  category       SaleCategory
+  litres         Float
+  rate           Float
+  amount         Int
+  status         SaleStatus
+  paymentRef     String?
   overrideReason String?
-  createdAt  DateTime     @default(now())
+  // A sale to a known customer. onAccount = taken on credit / billed later (not paid on the day).
+  customerId     String?
+  account        Customer?    @relation(fields: [farmId, customerId], references: [farmId, id], onDelete: Restrict)
+  onAccount      Boolean      @default(false)
+  invoiceId      String?
+  invoice        Invoice?     @relation(fields: [farmId, invoiceId], references: [farmId, id], onDelete: Restrict)
+  createdAt      DateTime     @default(now())
 
   @@index([farmId, date])
+  @@index([farmId, customerId])
+  @@index([farmId, invoiceId])
+}
+
+// ───────────────────────── Customers, invoices and reminders ─────────────────────────
+
+// A regular buyer. ACCOUNT customers (a school, a hotel) are invoiced every week or month;
+// CREDIT customers (a neighbour who takes milk now and pays later) get SMS reminders.
+model Customer {
+  id           String       @id @default(cuid())
+  farmId       String
+  farm         Farm         @relation(fields: [farmId], references: [id], onDelete: Restrict)
+  name         String
+  kind         CustomerKind @default(CREDIT)
+  category     SaleCategory @default(LOCAL)
+  phone        String       @default("")
+  email        String       @default("")
+  rate         Float? // agreed price per litre (blank: the farm's standard rate)
+  billingCycle BillingCycle @default(MONTHLY)
+  termsDays    Int          @default(7) // days to pay after an invoice (or after a credit sale)
+  creditLimit  Int? // KES; a warning is shown when a sale takes the balance above it
+  autoInvoice  Boolean      @default(false)
+  autoRemind   Boolean      @default(false)
+  smsOptOut    Boolean      @default(false)
+  language     String       @default("en") // "en" or "sw" for SMS reminders
+  active       Boolean      @default(true)
+  notes        String?
+  createdAt    DateTime     @default(now())
+
+  sales     Sale[]
+  invoices  Invoice[]
+  payments  CustomerPayment[]
+  reminders ReminderLog[]
+
+  @@unique([farmId, name])
+  @@unique([farmId, id])
+}
+
+// An invoice bundles a customer's on-account sales for a period. Totals are fixed when it is made;
+// amountPaid and status are kept in step by the payment allocation (src/lib/ledger.js).
+// "Overdue" is not stored: it is an unpaid invoice past its due date.
+model Invoice {
+  id         String        @id @default(cuid())
+  farmId     String
+  farm       Farm          @relation(fields: [farmId], references: [id], onDelete: Restrict)
+  customerId String
+  customer   Customer      @relation(fields: [farmId, customerId], references: [farmId, id], onDelete: Restrict)
+  number     String
+  periodFrom DateTime      @db.Date
+  periodTo   DateTime      @db.Date
+  issueDate  DateTime      @db.Date
+  dueDate    DateTime      @db.Date
+  litres     Float
+  total      Int
+  amountPaid Int           @default(0)
+  status     InvoiceStatus @default(DRAFT)
+  sentAt     DateTime?
+  notes      String?
+  createdAt  DateTime      @default(now())
+
+  sales    Sale[]
+  payments CustomerPayment[]
+
+  @@unique([farmId, number])
+  @@unique([farmId, id])
+  @@index([farmId, customerId])
+}
+
+// Money received from a customer: M-Pesa (linked to the M-Pesa payment it came from), cash or bank.
+// It pays the chosen invoice first, then the customer's oldest unpaid milk.
+model CustomerPayment {
+  id             String    @id @default(cuid())
+  farmId         String
+  farm           Farm      @relation(fields: [farmId], references: [id], onDelete: Restrict)
+  customerId     String
+  customer       Customer  @relation(fields: [farmId, customerId], references: [farmId, id], onDelete: Restrict)
+  invoiceId      String?
+  invoice        Invoice?  @relation(fields: [farmId, invoiceId], references: [farmId, id], onDelete: Restrict)
+  amount         Int
+  method         PayMethod
+  reference      String?
+  mpesaPaymentId String?
+  paidOn         DateTime  @db.Date
+  note           String?
+  createdAt      DateTime  @default(now())
+
+  @@index([farmId, customerId])
+  @@index([farmId, mpesaPaymentId])
+}
+
+// Every invoice email and SMS reminder, sent or not, so the farm can see who was asked and when.
+model ReminderLog {
+  id         String          @id @default(cuid())
+  farmId     String
+  farm       Farm            @relation(fields: [farmId], references: [id], onDelete: Restrict)
+  customerId String
+  customer   Customer        @relation(fields: [farmId, customerId], references: [farmId, id], onDelete: Restrict)
+  invoiceId  String?
+  channel    ReminderChannel
+  to         String
+  message    String
+  status     ReminderStatus
+  error      String?
+  automatic  Boolean         @default(false)
+  createdAt  DateTime        @default(now())
+
+  @@index([farmId, createdAt])
+  @@index([farmId, customerId])
 }
 
 model Expense {
@@ -436,6 +567,43 @@ enum ActivityType {
   EXPENSE
   HERD
   IMPORT
+}
+
+enum CustomerKind {
+  ACCOUNT
+  CREDIT
+}
+
+enum BillingCycle {
+  WEEKLY
+  MONTHLY
+}
+
+enum InvoiceStatus {
+  DRAFT
+  SENT
+  PARTIAL
+  PAID
+  VOID
+}
+
+enum PayMethod {
+  MPESA
+  CASH
+  BANK
+  OTHER
+}
+
+enum ReminderChannel {
+  SMS
+  EMAIL
+}
+
+enum ReminderStatus {
+  SENT
+  SIMULATED
+  FAILED
+  SKIPPED
 }
 
 enum PaymentMatch {

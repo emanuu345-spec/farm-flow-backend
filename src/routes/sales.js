@@ -4,8 +4,11 @@ const { logActivity } = require('../lib/activity');
 const { z, text, IsoDate, up, dbDate, SALE_CATEGORIES, SALE_STATUS } = require('../lib/validate');
 const { SaleBody } = require('../lib/schemas');
 const out = require('../lib/serialize');
+const { settleCustomer } = require('../lib/ledger');
 
-const Body = SaleBody;
+// customerId links the sale to a customer account (Invoices page). A "pending" sale to a
+// customer is on account: it is added to what they owe and paid off by their payments.
+const Body = SaleBody.extend({ customerId: text(40).optional() });
 const round1 = (n) => Math.round(n * 10) / 10;
 
 // Mounted at /api/sales behind farmAuth.
@@ -38,31 +41,76 @@ module.exports = function saleRoutes({ prisma, requireOwner }) {
     return { ok: false };
   }
 
+  // The customer behind a sale, checked to be this farm's. '' or undefined = no customer.
+  async function customerFor(req, res, customerId) {
+    if (!customerId) return { ok: true, customer: null };
+    const customer = await prisma.customer.findFirst({ where: scoped(req, { id: customerId }) });
+    if (!customer) { res.status(400).json({ error: 'That customer account was not found' }); return { ok: false }; }
+    return { ok: true, customer };
+  }
+
+  // Invoiced milk is fixed: cancel (void) the invoice first, then change the sale.
+  async function lockedByInvoice(req, res, sale) {
+    if (!sale.invoiceId) return false;
+    const inv = await prisma.invoice.findFirst({ where: scoped(req, { id: sale.invoiceId }) });
+    if (!inv || inv.status === 'VOID') return false;
+    res.status(409).json({ error: `This sale is on invoice ${inv.number}. Cancel that invoice first to change it.`, code: 'INVOICED' });
+    return true;
+  }
+
+  // After a sale to an account customer: recompute what they owe and warn above their limit.
+  async function afterCustomerChange(req, customerId) {
+    if (!customerId) return null;
+    const settled = await settleCustomer(prisma, req, customerId);
+    if (!settled) return null;
+    const { customer, ledger } = settled;
+    if (customer.creditLimit != null && ledger.balance > customer.creditLimit) {
+      return `${customer.name} now owes KES ${ledger.balance.toLocaleString('en-KE')}, above their credit limit of KES ${customer.creditLimit.toLocaleString('en-KE')}.`;
+    }
+    return null;
+  }
+
   router.get('/', async (req, res) => {
     res.json((await prisma.sale.findMany({ where: scoped(req), orderBy: { createdAt: 'desc' } })).map(out.sale));
   });
 
   router.post('/', async (req, res) => {
-    const { overrideReason, ...input } = Body.parse(req.body);
+    const { overrideReason, customerId, ...input } = Body.parse(req.body);
+    const link = await customerFor(req, res, customerId);
+    if (!link.ok) return;
+    if (link.customer) input.customer = link.customer.name;
     const stock = await checkStock(req, res, { date: input.date, litres: input.litres, reason: overrideReason });
     if (!stock.ok) return;
     const amount = Math.round(input.litres * input.rate);
     const created = await prisma.sale.create({
-      data: withFarm(req, { ...input, date: dbDate(input.date), category: up(input.category), status: up(input.status), amount, paymentRef: input.paymentRef ? input.paymentRef.toUpperCase() : null, overrideReason: stock.reason }),
+      data: withFarm(req, { ...input, date: dbDate(input.date), category: up(input.category), status: up(input.status), amount, paymentRef: input.paymentRef ? input.paymentRef.toUpperCase() : null, overrideReason: stock.reason, customerId: link.customer?.id ?? null, onAccount: Boolean(link.customer) && input.status === 'pending', invoiceId: null }),
     });
+    const creditWarning = await afterCustomerChange(req, link.customer?.id);
     await logActivity(prisma, req, { type: 'milk', title: `${input.customer} allocation recorded`, detail: `${input.litres} L · KES ${amount.toLocaleString('en-KE')}${stock.reason ? ` · over milk recorded: ${stock.reason}` : ''}` });
-    res.status(201).json(out.sale(created));
+    const fresh = link.customer ? await prisma.sale.findFirst({ where: scoped(req, { id: created.id }) }) : created;
+    res.status(201).json({ ...out.sale(fresh), creditWarning });
   });
 
   router.patch('/:id', async (req, res) => {
     const input = Body.partial().parse(req.body);
     const existing = await prisma.sale.findFirst({ where: scoped(req, { id: req.params.id }) });
     if (!existing) return res.status(404).json({ error: 'Sale not found' });
+    if (await lockedByInvoice(req, res, existing)) return;
     const data = {};
+    if (input.customerId !== undefined) {
+      const link = await customerFor(req, res, input.customerId);
+      if (!link.ok) return;
+      data.customerId = link.customer?.id ?? null;
+      if (link.customer) data.customer = link.customer.name;
+    }
     if (input.date !== undefined) data.date = dbDate(input.date);
     if (input.customer !== undefined) data.customer = input.customer;
     if (input.category !== undefined) data.category = up(input.category);
     if (input.status !== undefined) data.status = up(input.status);
+    const customerId = data.customerId !== undefined ? data.customerId : existing.customerId;
+    const status = input.status ?? (existing.onAccount ? 'pending' : existing.status.toLowerCase());
+    data.onAccount = Boolean(customerId) && status === 'pending';
+    if (data.onAccount) data.status = 'PENDING';
     if (input.litres !== undefined) data.litres = input.litres;
     if (input.rate !== undefined) data.rate = input.rate;
     if (input.paymentRef !== undefined) data.paymentRef = input.paymentRef ? input.paymentRef.toUpperCase() : null;
@@ -74,12 +122,17 @@ module.exports = function saleRoutes({ prisma, requireOwner }) {
       data.overrideReason = stock.reason;
     }
     await prisma.sale.updateMany({ where: scoped(req, { id: req.params.id }), data });
-    res.json(out.sale(await prisma.sale.findFirst({ where: scoped(req, { id: req.params.id }) })));
+    if (existing.customerId && existing.customerId !== customerId) await settleCustomer(prisma, req, existing.customerId);
+    const creditWarning = await afterCustomerChange(req, customerId);
+    res.json({ ...out.sale(await prisma.sale.findFirst({ where: scoped(req, { id: req.params.id }) })), creditWarning });
   });
 
   router.delete('/:id', async (req, res) => {
+    const existing = await prisma.sale.findFirst({ where: scoped(req, { id: req.params.id }) });
+    if (existing && await lockedByInvoice(req, res, existing)) return;
     const { count } = await prisma.sale.deleteMany({ where: scoped(req, { id: req.params.id }) });
     if (!count) return res.status(404).json({ error: 'Sale not found' });
+    if (existing?.customerId) await settleCustomer(prisma, req, existing.customerId);
     res.status(204).end();
   });
 

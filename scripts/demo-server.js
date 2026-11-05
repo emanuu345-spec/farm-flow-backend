@@ -18,16 +18,20 @@ process.env.API_PUBLIC_URL = process.env.API_PUBLIC_URL || 'http://localhost:300
 const bcrypt = require('bcryptjs');
 const { createApp } = require('../src/app');
 const { makeDb } = require('../tests/_fakeDb');
-const { localDate, dayStart } = require('../src/lib/dates');
+const { localDate, dayStart, addDays } = require('../src/lib/dates');
 
 const PASSWORD = 'Demo@Pass1';
 const hash = bcrypt.hashSync(PASSWORD, 8);
 const day = dayStart(localDate());
 const at = (n) => new Date(Date.now() - n * 60_000);
+const ago = (n) => dayStart(addDays(localDate(), -n));
+// Account and credit customers for the Invoices page: a school billed monthly, a neighbour on credit.
+const accountSales = [3, 6, 9, 12, 15, 20, 25, 33, 38].map((n, i) => ({ id: `as${i}`, farmId: 'demo', date: ago(n), customer: 'Kanunga Primary School', category: 'SCHOOL', litres: 25, rate: 55, amount: 1375, status: 'PENDING', customerId: 'cu1', onAccount: true, createdAt: at(n * 1440) }));
+const creditSales = [2, 9, 16].map((n, i) => ({ id: `cs${i}`, farmId: 'demo', date: ago(n), customer: 'Mama Wanjiku', category: 'LOCAL', litres: 3, rate: 60, amount: 180, status: 'PENDING', customerId: 'cu2', onAccount: true, createdAt: at(n * 1440) }));
 
 const db = makeDb({
   platformAdmin: [{ id: 'admin1', email: 'founder@demo.test', name: 'Founder', password: hash }],
-  farm: [{ id: 'demo', name: 'Kahawa Ridge Dairy', location: 'Kiambu', status: 'ACTIVE', milkTarget: 120, standardRate: 60, kccRate: 45, createdAt: at(60 * 24 * 30) }],
+  farm: [{ id: 'demo', name: 'Kahawa Ridge Dairy', location: 'Kiambu', status: 'ACTIVE', milkTarget: 120, standardRate: 60, kccRate: 45, mpesaTill: '5123456', kraPin: 'A012345678Z', createdAt: at(60 * 24 * 30) }],
   user: [
     { id: 'u1', farmId: 'demo', role: 'OWNER', name: 'Joseph Mwangi', login: 'owner@demo.test', email: 'owner@demo.test', active: true, password: hash, createdAt: at(60 * 24 * 30) },
     { id: 'u2', farmId: 'demo', role: 'STAFF', name: 'Wanjiku Kamau', login: 'wanjiku', email: null, active: true, password: hash, createdAt: at(60 * 24 * 10) },
@@ -44,7 +48,11 @@ const db = makeDb({
     { id: 'm1', farmId: 'demo', cowId: 'c1', date: day, shift: 'MORNING', litres: 9.5, notes: null, createdAt: at(300) },
     { id: 'm2', farmId: 'demo', cowId: 'c2', date: day, shift: 'MORNING', litres: 11, notes: null, createdAt: at(290) },
   ],
-  sale: [{ id: 's1', farmId: 'demo', date: day, customer: 'Githunguri KCC', category: 'KCC', litres: 20, rate: 45, amount: 900, status: 'PAID', paymentRef: null, createdAt: at(200) }],
+  customer: [
+    { id: 'cu1', farmId: 'demo', name: 'Kanunga Primary School', kind: 'ACCOUNT', category: 'SCHOOL', phone: '0722000111', email: 'bursar@kanunga.demo', rate: 55, billingCycle: 'MONTHLY', termsDays: 14, creditLimit: 60000, autoInvoice: true, createdAt: at(60 * 24 * 40) },
+    { id: 'cu2', farmId: 'demo', name: 'Mama Wanjiku', kind: 'CREDIT', category: 'LOCAL', phone: '0712345678', creditLimit: 500, autoRemind: true, language: 'sw', createdAt: at(60 * 24 * 20) },
+  ],
+  sale: [...accountSales, ...creditSales, { id: 's1', farmId: 'demo', date: day, customer: 'Githunguri KCC', category: 'KCC', litres: 20, rate: 45, amount: 900, status: 'PAID', paymentRef: null, createdAt: at(200) }],
   expense: [{ id: 'e1', farmId: 'demo', date: day, category: 'FEED', supplier: 'Githunguri Feeds', description: 'Dairy meal · 4 bags', amount: 6400, paymentStatus: 'PAID', createdAt: at(100) }],
   supplier: [{ id: 'sp1', farmId: 'demo', name: 'Dr. Akinyi', role: 'Veterinary', phone: '0712 345 678', status: 'ACTIVE', notes: null, createdAt: at(900) }],
   mpesaPayment: [{ id: 'p1', farmId: 'demo', transactionId: 'QJK4M9P2', amount: 900, phone: '2547XXXXXX01', customer: 'Githunguri KCC', litres: 15, status: 'REVIEW', receivedAt: at(120), createdAt: at(120) }],

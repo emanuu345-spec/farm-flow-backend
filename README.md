@@ -48,6 +48,9 @@ the request. Use `scoped(req, where)` for every farm query and `withFarm(req, da
 | `API_PUBLIC_URL` | This API's public address (the Render URL), used to print the Daraja callback URL |
 | `OWNER_INVITE_DAYS` | How long a farmer onboarding link works (default 7) |
 | `FRONTEND_URL` | Allowed browser origin(s), comma separated. Also used for invite links |
+| `BILLING_CRON_SECRET` | 24+ random characters. A daily scheduler calls `POST /api/billing-cron/<secret>` to make automatic invoices and send SMS reminders. Unset = no automatic run (owners can still press "Run it now") |
+| `CREDENTIALS_SECRET` | Encrypts each farm's Africa's Talking API key in the database. Falls back to `JWT_SECRET`; set it so rotating `JWT_SECRET` does not wipe saved SMS keys |
+| `SMS_PLATFORM_PAYS`, `AT_USERNAME`, `AT_API_KEY`, `AT_SENDER_ID` | Optional. Only when `SMS_PLATFORM_PAYS=true` does the platform's own Africa's Talking account send SMS for farms that have not connected theirs. Leave unset: every farm pays for its own SMS |
 
 `schema=farmflow` keeps these tables in their own Postgres schema, so they never mix with any other
 tables in the same Neon database.
@@ -163,3 +166,22 @@ Done: schema and migration, farm and platform login, tenant helper, admin bootst
 (cows, milk, sales, expenses, suppliers, payments, settings), email-code sign-up, tests.
 WhatsApp staff invites, the per-farm Till callback, the platform admin API, spreadsheet import/export and password
 reset are done. Next: frontend screens for owners (staff, invites, Till) and for the platform admin; real Daraja test.
+
+## Invoices, credit customers and SMS reminders
+
+Routes live in `src/routes/billing.js` under `/api/billing` (gated by the `sales` permission; recording payments
+and sending emails/SMS also need `payments:confirm`, settings need the owner). The money rules are in
+`src/lib/ledger.js`: payments pay the chosen invoice first, then the oldest unpaid milk; extra money is credit.
+
+* **Customers** are `ACCOUNT` (e.g. a school, invoiced weekly/monthly, emailed) or `CREDIT` (a neighbour, SMS
+  reminders). A sale with `customerId` and status `pending` is on account. A sale on an open invoice cannot be
+  edited or deleted until the invoice is cancelled (`POST /invoices/:id/void`).
+* **Invoices** are numbered per farm (`INV-2026-0001`), statuses draft/sent/partial/paid/void; "overdue" is computed.
+* **Payments** can come from an M-Pesa payment already on the Payments page (`mpesaPaymentId`), cash or bank.
+* **Email** uses Brevo (`BREVO_API_KEY`, `MAIL_FROM_EMAIL`). **SMS** uses each farm's own Africa's Talking account,
+  connected by the owner in the app (username + API key, stored encrypted; balance check and top-up link). Without
+  them nothing is sent and the message is logged as "simulated" in the reminder history. Opt-out is respected.
+* **Automatic run** (`src/lib/billing.js` `runBilling`): invoices account customers with `autoInvoice` after each
+  period, emails them, and SMSes `autoRemind` customers with overdue milk at most once every `reminderDays`.
+  Schedule it daily, e.g. a Render Cron Job: `curl -X POST https://<api>/api/billing-cron/$BILLING_CRON_SECRET`.
+* These invoices are statements of milk supplied, not KRA eTIMS tax invoices.
