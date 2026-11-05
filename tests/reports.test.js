@@ -108,7 +108,8 @@ test('farms never see each other in a report', async () => {
 
 test('the dashboard summary carries yesterday and month revenue', async () => {
   const s = await (await get('/api/farm/summary')).json();
-  assert.equal(s.todayRevenue, 1050);
+  assert.equal(s.todayRevenue, 600, 'revenue is paid sales only');
+  assert.equal(s.todayUnpaid, 450, 'unpaid milk is shown apart');
   assert.equal(s.yesterdayRevenue, 0);
-  assert.ok(s.monthRevenue >= 1050);
+  assert.ok(s.monthRevenue >= 600);
 });

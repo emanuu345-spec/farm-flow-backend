@@ -55,7 +55,7 @@ function makeDb(seed = {}) {
     cow: { dailyAverage: 0, lastCalving: null, notes: null },
     milkEntry: { notes: null },
     sale: { paymentRef: null, overrideReason: null, customerId: null, onAccount: false, invoiceId: null },
-    customer: { kind: 'CREDIT', category: 'LOCAL', phone: '', email: '', rate: null, billingCycle: 'MONTHLY', termsDays: 7, creditLimit: null, autoInvoice: false, autoRemind: false, smsOptOut: false, language: 'en', active: true, notes: null },
+    customer: { kind: 'CREDIT', category: 'LOCAL', phone: '', payerPhones: '', email: '', rate: null, billingCycle: 'MONTHLY', termsDays: 7, creditLimit: null, autoInvoice: false, autoRemind: false, smsOptOut: false, language: 'en', active: true, notes: null },
     invoice: { amountPaid: 0, status: 'DRAFT', sentAt: null, notes: null },
     customerPayment: { invoiceId: null, reference: null, mpesaPaymentId: null, note: null },
     reminderLog: { invoiceId: null, error: null, automatic: false, creditsUsed: 0 },

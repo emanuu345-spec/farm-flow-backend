@@ -129,12 +129,13 @@ test('partial and full payments settle the invoice and its sales, including from
   assert.equal(part.body.customer.balance, 2300);
   assert.equal((await call('GET', `/api/billing/invoices/${invoice.id}`)).body.invoice.status, 'partial');
 
-  const msg = 'QWE4R5T6Y7 Confirmed. Ksh2,500.00 received from KANUNGA SCHOOL 0722000111 on 4/11/26 at 8:00 AM.';
+  // Paid from the bursar's own phone, not the school's number on the account: stays unallocated until applied.
+  const msg = 'QWE4R5T6Y7 Confirmed. Ksh2,500.00 received from KANUNGA SCHOOL 0733999888 on 4/11/26 at 8:00 AM.';
   const pasted = await call('POST', '/api/payments/paste', { message: msg });
   assert.equal(pasted.status, 201);
   const open = (await call('GET', '/api/billing/mpesa-open')).body;
   const mp = open.find((p) => p.transactionId === 'QWE4R5T6Y7');
-  assert.equal(mp.suggestedCustomerId, school.id, 'matched by phone');
+  assert.equal(mp.suggestedCustomerId, null, 'no account has this phone');
   assert.equal((await call('POST', '/api/billing/payments', { customerId: school.id, mpesaPaymentId: mp.id, amount: 9999, method: 'mpesa' })).status, 409);
   const full = await call('POST', '/api/billing/payments', { customerId: school.id, invoiceId: invoice.id, mpesaPaymentId: mp.id, method: 'mpesa' });
   assert.equal(full.status, 201);

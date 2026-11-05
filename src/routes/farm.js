@@ -58,6 +58,8 @@ module.exports = function farmRoutes({ prisma, requireOwner }) {
       prisma.sale.findMany({ where: scoped(req, { date: dayStart(addDays(today, -1)) }) }),
     ]);
     const money = can(req.user.role, 'money:view');
+    const paidSum = (list) => list.filter((s) => s.status === 'PAID').reduce((sum, s) => sum + s.amount, 0);
+    const unpaidSum = (list) => list.filter((s) => s.status === 'PENDING').reduce((sum, s) => sum + s.amount, 0);
     const kccLitres = sales.filter((s) => s.category === 'KCC').reduce((sum, s) => sum + s.litres, 0);
     const milked = Math.round(milk.reduce((sum, m) => sum + m.litres, 0) * 10) / 10;
     const sold = Math.round(sales.reduce((sum, s) => sum + s.litres, 0) * 10) / 10;
@@ -70,9 +72,12 @@ module.exports = function farmRoutes({ prisma, requireOwner }) {
       saleableLitres: Math.round((milked - withheldLitres) * 10) / 10,
       cowsOnHold: holds.size,
       todayLitres: Math.round(milk.reduce((sum, m) => sum + m.litres, 0) * 10) / 10,
-      todayRevenue: money ? sales.reduce((sum, s) => sum + s.amount, 0) : 0,
-      yesterdayRevenue: money ? yesterdaySales.reduce((sum, s) => sum + s.amount, 0) : 0,
-      monthRevenue: money ? monthSales.reduce((sum, s) => sum + s.amount, 0) : 0,
+      // Revenue is money actually received (paid sales). Milk sold on credit is shown apart as unpaid.
+      todayRevenue: money ? paidSum(sales) : 0,
+      yesterdayRevenue: money ? paidSum(yesterdaySales) : 0,
+      monthRevenue: money ? paidSum(monthSales) : 0,
+      todayUnpaid: money ? unpaidSum(sales) : 0,
+      monthUnpaid: money ? unpaidSum(monthSales) : 0,
       kccLitres,
       kccLoss: money ? Math.round(kccLitres * Math.max(0, f.standardRate - f.kccRate)) : 0,
       activeCows,

@@ -376,6 +376,9 @@ model Customer {
   kind         CustomerKind @default(CREDIT)
   category     SaleCategory @default(LOCAL)
   phone        String       @default("")
+  // Other numbers that pay for this customer (a parent paying for a child, a bursar, an employer),
+  // comma separated, last 9 digits. M-Pesa payments from them are linked to this customer automatically.
+  payerPhones  String       @default("")
   email        String       @default("")
   rate         Float? // agreed price per litre (blank: the farm's standard rate)
   billingCycle BillingCycle @default(MONTHLY)
