@@ -16,6 +16,7 @@ const milk = (m) => ({
 const sale = (s) => ({
   id: s.id, date: fromDbDate(s.date), customer: s.customer, category: low(s.category), litres: s.litres, rate: s.rate,
   amount: s.amount, status: low(s.status), paymentRef: s.paymentRef ?? null, overrideReason: s.overrideReason ?? null,
+  customerId: s.customerId ?? null, onAccount: Boolean(s.onAccount), invoiceId: s.invoiceId ?? null,
 });
 
 const expense = (e) => ({

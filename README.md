@@ -48,6 +48,12 @@ the request. Use `scoped(req, where)` for every farm query and `withFarm(req, da
 | `API_PUBLIC_URL` | This API's public address (the Render URL), used to print the Daraja callback URL |
 | `OWNER_INVITE_DAYS` | How long a farmer onboarding link works (default 7) |
 | `FRONTEND_URL` | Allowed browser origin(s), comma separated. Also used for invite links |
+| `BILLING_CRON_SECRET` | 24+ random characters. A daily scheduler calls `POST /api/billing-cron/<secret>` to make automatic invoices and send SMS reminders. Unset = no automatic run (owners can still press "Run it now") |
+| `AT_USERNAME`, `AT_API_KEY`, `AT_SENDER_ID` | The platform's Africa's Talking account that sends every SMS reminder (sender ID optional). Unset = SMS are simulated and no credit is used |
+| `SMS_PRICE_KES` | What a farm pays per SMS credit (default 1). Keep it above Africa's Talking's price so you never pay for farms' SMS |
+| `SMS_TOPUP_PACKS`, `SMS_TOPUP_MIN`, `SMS_TOPUP_MAX` | Top-up amounts shown in the app (default `100,250,500,1000`) and the custom-amount limits (default 50 / 20000 KES) |
+| `MPESA_ENV`, `MPESA_CONSUMER_KEY`, `MPESA_CONSUMER_SECRET`, `MPESA_SHORTCODE`, `MPESA_PASSKEY`, `MPESA_TILL` | Your Daraja app for SMS-credit top-ups by STK push (`MPESA_ENV=production` when live). Set `MPESA_TILL` only for a Buy Goods till; leave it unset for a Paybill |
+| `SMS_TOPUP_CALLBACK_SECRET` | 24+ random characters in Safaricom's callback path for top-ups (`<API_PUBLIC_URL>/api/sms-topup/callback/<secret>`). `API_PUBLIC_URL` must be set too |
 
 `schema=farmflow` keeps these tables in their own Postgres schema, so they never mix with any other
 tables in the same Neon database.
@@ -163,3 +169,36 @@ Done: schema and migration, farm and platform login, tenant helper, admin bootst
 (cows, milk, sales, expenses, suppliers, payments, settings), email-code sign-up, tests.
 WhatsApp staff invites, the per-farm Till callback, the platform admin API, spreadsheet import/export and password
 reset are done. Next: frontend screens for owners (staff, invites, Till) and for the platform admin; real Daraja test.
+
+## Invoices, credit customers and SMS reminders
+
+Routes live in `src/routes/billing.js` under `/api/billing` (gated by the `sales` permission; recording payments
+and sending emails/SMS also need `payments:confirm`, settings need the owner). The money rules are in
+`src/lib/ledger.js`: payments pay the chosen invoice first, then the oldest unpaid milk; extra money is credit.
+
+* **Customers** are `ACCOUNT` (e.g. a school, invoiced weekly/monthly, emailed) or `CREDIT` (a neighbour, SMS
+  reminders). A sale with `customerId` and status `pending` is on account. A sale on an open invoice cannot be
+  edited or deleted until the invoice is cancelled (`POST /invoices/:id/void`).
+* **Invoices** are numbered per farm (`INV-2026-0001`), statuses draft/sent/partial/paid/void; "overdue" is computed.
+* **Payments** can come from an M-Pesa payment already on the Payments page (`mpesaPaymentId`), cash or bank.
+* **Email** uses Brevo (`BREVO_API_KEY`, `MAIL_FROM_EMAIL`). **SMS** go through the platform's Africa's Talking
+  account and are paid with each farm's **prepaid SMS credit**: the farm taps a top-up amount, gets an M-Pesa prompt
+  (STK push to your Paybill/Till), and Safaricom's callback adds the credit (a status query covers a missed callback).
+  Each SMS part uses one credit; with no credit, reminders stop until the farm tops up. Without Africa's Talking keys
+  nothing is sent and the message is logged as "simulated" (no credit used). Opt-out is respected.
+* **Platform admin**: `GET /api/platform/sms` (Africa's Talking balance, money taken, credit held, SMS sent),
+  `GET /api/platform/sms/topups`, `POST /api/platform/sms/farms/:id/credits` `{ credits, reason }` (refunds, free credit; audited).
+* **Automatic run** (`src/lib/billing.js` `runBilling`): invoices account customers with `autoInvoice` after each
+  period, emails them, and SMSes `autoRemind` customers with overdue milk at most once every `reminderDays`.
+  Schedule it daily, e.g. a Render Cron Job: `curl -X POST https://<api>/api/billing-cron/$BILLING_CRON_SECRET`.
+* These invoices are statements of milk supplied, not KRA eTIMS tax invoices.
+
+## Animal health and breeding
+
+* **Health** (`/api/health`, permission `health`): treatments, vaccinations, deworming, vet visits. Milk withdrawal days
+  put a cow's milk "on hold"; `/api/farm/summary` reports `withheldLitres` and `saleableLitres`, milk entries return
+  `onHold`, and sales warn (`withdrawalWarning`) when more than the saleable milk is sold. Milkers can view, not record.
+* **Breeding** (`/api/breeding`, behind the `herd` permission): heat, AI/bull service, pregnancy check, calving (a calf
+  tag adds the calf to the herd), drying off, abortion. `src/lib/breeding.js` works out each cow's stage and dates
+  (21-day heat cycle, PD from day 45, 283-day gestation, dry off 60 days before calving) and keeps the cow's herd
+  status in step. `GET /api/reminders?from&to` merges breeding and health due dates for the calendar.

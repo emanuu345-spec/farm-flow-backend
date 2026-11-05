@@ -21,7 +21,12 @@ const { ownerRoutes: tillOwnerRoutes, publicRoutes: tillPublicRoutes } = require
 const platformRoutes = require('./routes/platform');
 const { adminRoutes: ownerInviteAdminRoutes, publicRoutes: ownerJoinRoutes } = require('./routes/ownerInvites');
 const { adminRoutes: supportAdminRoutes, ownerRoutes: supportOwnerRoutes } = require('./routes/support');
-const { sendMail } = require('./lib/mail');
+const { sendMail, isMailConfigured } = require('./lib/mail');
+const { billingRoutes, billingCronRoutes, smsTopUpCallbackRoutes } = require('./routes/billing');
+const { stkClient } = require('./lib/daraja');
+const platformSmsRoutes = require('./routes/platformSms');
+const healthRoutes = require('./routes/health');
+const { breedingRoutes, reminderRoutes } = require('./routes/breeding');
 
 // Builds the Express app. The database client is passed in so tests can use a
 // fake one; index.js passes the real one.
@@ -64,18 +69,31 @@ function createApp({ prisma, ...options }) {
 
   // Platform administration: platform admin only, and a separate set of routes from every farm route.
   app.use('/api/platform/owner-invites', adminAuth, ownerInviteAdminRoutes({ prisma }));
+  app.use('/api/platform/sms', adminAuth, platformSmsRoutes({ prisma }));
   app.use('/api/platform', adminAuth, platformRoutes({ prisma }));
   app.use('/api/platform', adminAuth, supportAdminRoutes({ prisma }));
+
+  // Invoice emails and SMS reminders. Without credentials they are simulated (logged, not sent).
+  // SMS go out through the platform's Africa's Talking account and are paid for with each farm's
+  // prepaid SMS credit, bought by M-Pesa STK push (src/lib/sms.js, smsCredits.js, daraja.js).
+  // `options.mailer` / `options.sms` let tests and the demo server capture them instead.
+  const billingDeps = { prisma, requireOwner, mailer: options.mailer || (isMailConfigured() ? sendMail : null), sms: options.sms || null, stk: options.stk || stkClient() };
+  app.use('/api/billing-cron', billingCronRoutes(billingDeps));
+  app.use('/api/sms-topup', smsTopUpCallbackRoutes(billingDeps));
 
   // Farm routes. Each is mounted behind farmAuth, so req.farmId is always set.
   const deps = { prisma, requireOwner };
   const farm = farmRoutes(deps);
   app.use('/api/cows', farmAuth, gate('herd'), cowRoutes(deps));
+  app.use('/api/health', farmAuth, gate('health'), healthRoutes(deps));
+  app.use('/api/breeding', farmAuth, gate('herd'), breedingRoutes(deps));
+  app.use('/api/reminders', farmAuth, gate('herd'), reminderRoutes(deps));
   app.use('/api/milk', farmAuth, gate('milk'), milkRoutes(deps));
   app.use('/api/sales', farmAuth, gate('sales'), saleRoutes(deps));
   app.use('/api/expenses', farmAuth, gate('expenses'), expenseRoutes(deps));
   app.use('/api/suppliers', farmAuth, gate('contacts'), supplierRoutes(deps));
   app.use('/api/payments', farmAuth, gate('payments'), paymentRoutes(deps));
+  app.use('/api/billing', farmAuth, gate('sales'), billingRoutes(billingDeps));
   const invites = inviteOwnerRoutes(deps);
   app.use('/api/invites', farmAuth, requireOwner, invites.invites);
   app.use('/api/staff', farmAuth, requireOwner, invites.staff);
